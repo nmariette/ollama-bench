@@ -320,6 +320,64 @@ def trace_line(r: RunResult, label: str) -> str:
     return " | ".join(p for p in parts if p)
 
 
+def percentile(xs, p):
+    """Nearest-rank percentile of a list of numbers."""
+    if not xs:
+        return None
+    xs = sorted(xs)
+    k = max(0, min(len(xs) - 1, int(round((p / 100) * (len(xs) - 1)))))
+    return xs[k]
+
+
+def summarize(runs, target_tokens=None):
+    """Aggregate per-size (or per-prompt) summary statistics."""
+    ttfts = [r.ttft_ms for r in runs if r.ttft_ms is not None]
+    srv = [r.server_tps for r in runs if r.server_tps]
+    steady = [r.client_steady_tps for r in runs if r.client_steady_tps]
+    e2e = [r.client_e2e_tps for r in runs if r.client_e2e_tps]
+    gaps = [g for r in runs for g in r.token_gaps_ms]
+    pevals = [r.prompt_eval_duration_s * 1000 for r in runs if r.prompt_eval_duration_s]
+    ptoks = [r.prompt_eval_count for r in runs if r.prompt_eval_count]
+    return {
+        "target_tokens": target_tokens,
+        "n": len(runs),
+        "median_ttft_ms": percentile(ttfts, 50) if ttfts else None,
+        "p95_ttft_ms": percentile(ttfts, 95) if ttfts else None,
+        "median_server_tps": percentile(srv, 50) if srv else None,
+        "median_steady_tps": percentile(steady, 50) if steady else None,
+        "median_e2e_tps": percentile(e2e, 50) if e2e else None,
+        "mean_gap_ms": (sum(gaps) / len(gaps)) if gaps else None,
+        "p95_gap_ms": percentile(gaps, 95) if gaps else None,
+        "median_prompt_eval_ms": percentile(pevals, 50) if pevals else None,
+        "median_prompt_tokens": percentile(ptoks, 50) if ptoks else None,
+        "total_wall_s": sum(r.total_time_ms for r in runs) / 1000,
+    }
+
+
+def print_summary_table(summaries):
+    """Print a markdown summary table, one row per size (or per prompt)."""
+    hdr = ("| target tok | measured tok | n | TTFT med (ms) | TTFT p95 (ms) | "
+           "tok/s server | tok/s steady | gap mean (ms) | gap p95 (ms) | p-eval med (ms) | wall (s) |")
+    sep = "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+    print()
+    print(hdr)
+    print(sep)
+    for s in summaries:
+        def fmt(v, nd=1):
+            if v is None:
+                return "-"
+            if isinstance(v, float):
+                return f"{v:.{nd}f}"
+            return str(v)
+        target = fmt(s["target_tokens"], 0) if s["target_tokens"] is not None else "-"
+        print(f"| {target} | {fmt(s['median_prompt_tokens'], 0)} | {s['n']} "
+              f"| {fmt(s['median_ttft_ms'])} | {fmt(s['p95_ttft_ms'])} "
+              f"| {fmt(s['median_server_tps'])} | {fmt(s['median_steady_tps'])} "
+              f"| {fmt(s['mean_gap_ms'])} | {fmt(s['p95_gap_ms'])} "
+              f"| {fmt(s['median_prompt_eval_ms'])} "
+              f"| {s['total_wall_s']:.1f} |")
+
+
 def main(argv=None):
     cfg = parse_args(argv)
     sizes = parse_sizes(cfg.sizes)
@@ -345,9 +403,12 @@ def main(argv=None):
                 if cfg.verbose:
                     print(f"    text: {r.text.replace(chr(10), ' ')[:120]!r}")
             groups.append({"target_tokens": s, "runs": runs})
+        summaries = [summarize(g["runs"], g["target_tokens"]) for g in groups]
+        print_summary_table(summaries)
         if cfg.json_out:
             with open(cfg.json_out, "w") as f:
                 json.dump({"config": asdict(cfg),
+                           "summary": summaries,
                            "runs_by_size": [{"target_tokens": g["target_tokens"],
                                              "runs": [asdict(r) for r in g["runs"]]} for g in groups]},
                           f, indent=2)
@@ -363,9 +424,12 @@ def main(argv=None):
             snippet = r.text.replace("\n", " ")[:120]
             print(f"    text: {snippet!r}")
 
+    summary = summarize(runs)
+    print_summary_table([summary])
     if cfg.json_out:
         with open(cfg.json_out, "w") as f:
-            json.dump({"config": asdict(cfg), "runs": [asdict(r) for r in runs]}, f, indent=2)
+            json.dump({"config": asdict(cfg), "summary": [summary],
+                       "runs": [asdict(r) for r in runs]}, f, indent=2)
         print(f"wrote {cfg.json_out}")
     return 0
 
