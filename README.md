@@ -180,6 +180,71 @@ tokens by design:
 
 ![Decode rate vs response size: slight positive slope](results/plot-decode-vs-response.svg)
 
+## Hardware: what runs prefill and decode on this M4
+
+- **Both stages run on the M4's GPU** (Metal compute over unified memory). This
+  Ollama (0.31) serves `gemma4:12b` through its **MLX engine** on Apple Silicon —
+  the server log shows `MLX request scheduler` at load — with tokenization, the
+  chat template, and host-side sampling on the CPU. `ollama ps` reports `100% GPU`
+  (all layers offloaded; the fallback would be partial CPU layers, never another
+  accelerator).
+- **Prefill is compute-bound** — the whole prompt is a batched matrix product —
+  which is why its rate (≈130–157 tok/s) barely cares about request size.
+- **Decode is memory-bandwidth-bound** — every step streams the model weights
+  from unified memory. A base M4 has ~120 GB/s, giving a naive single-stream
+  roofline of 120 ÷ 7.7 GB ≈ **15.6 tok/s** for this 7.7 GB model — yet we
+  measured 17.9–24.4 tok/s, because the server log shows **speculative decoding
+  running** (gemma4 ships embedded draft weights; Ollama uses shared
+  verification: ~5.6 tokens drafted per step, ~3 accepted, acceptance 0.54 —
+  several tokens per weight-streaming pass beats the roofline by ~1.5×).
+
+### The Neural Engine (ANE): not used — and unlikely to help here
+
+Neither Ollama, llama.cpp, nor MLX touches the M4's 16-core ANE. llama.cpp has no
+ANE backend (tracking issue ggml-org/llama.cpp#10453, open since Nov 2024);
+Ollama's Core ML request (#3898) has been open since 2024; MLX explicitly refuses
+ANE support ("closed source API" — ml-explore/mlx#18). Structurally, the ANE is
+not reachable by op-dispatch at all: it executes only Core ML *compiled graphs*
+(static shapes, context length baked in at conversion, FP16 compute, ~2 GB
+per-program weight cap), so there is no "low-level" hook for an inference runtime
+to grab.
+
+Could a fork still use it? Measured reality says it wouldn't win decode: the ANE
+shares unified memory with the GPU but reaches only ~44–70% of the GPU's
+effective bandwidth, and decode is exactly the bandwidth-bound phase — measured
+ANE decode is roughly **half** GPU decode on Apple Silicon (e.g. Qwen3-8B 4-bit:
+15 tok/s ANE vs 30 tok/s GPU). ANE *prefill* can beat the GPU (batching amortizes
+weight reads — one study shows ~25% faster prefill at batch 256), and hybrid
+ANE+GPU inference raises total achieved bandwidth slightly — but this harness's
+single-stream chat workload is the ANE's losing case. Apple's own research PR on
+the llama.cpp repo concluded: "on mac, ANE is slower than Metal; on iPhone, ANE
+can speed up prefill while reducing power usage."
+
+### More optimized builds / forks — what would actually move the numbers
+
+Already present in this build (no fork needed):
+- **Speculative decoding with the embedded draft** (above) — the biggest lever,
+  already on; `PARAMETER draft_num_predict` tunes it (0 disables).
+- **Flash attention** (`OLLAMA_FLASH_ATTENTION`) and **KV-cache quantization**
+  (`OLLAMA_KV_CACHE_TYPE=q8_0`, needs FA): halve KV memory → mainly helps
+  long-context prefill/decode and bigger `num_ctx`; our baseline ran defaults.
+- **The MLX engine itself**: independent M4 benchmarks (M4 Pro, Qwen 7B-class
+  4-bit) put MLX ~15–25% ahead of llama.cpp-Metal on decode, sometimes behind on
+  TTFT — Ollama now ships MLX on Apple Silicon by default, which this install
+  uses. LM Studio hot-swaps both engines and can compare on your exact model.
+
+Where a fork could plausibly gain more:
+- **GPU kernel work**: shape-specialized/fused Metal kernels (llama.cpp ships
+  these continuously; Ollama's fused-MLX-ops work measured ~11% on gemma4-class
+  models).
+- **Hybrid ANE+GPU**: running both devices together measurably raises aggregate
+  bandwidth (164 vs 156 GB/s GPU-only in one study) — research-grade today via
+  Core ML conversion projects (ANEMLL), not something to build from Ollama.
+- The practical ceiling to keep in mind: decode is bandwidth-bound, so on a base
+  M4 the gains from any fork cap at roughly what speculative decoding already
+  buys — the chip's 120 GB/s, not the silicon's 38-TOPS figure, is what limits
+  tokens per second.
+
 ## Gotchas the harness handles (or that you should know)
 
 - **Model load skews the first request.** A cold server pays 5–10 s loading the
@@ -243,7 +308,7 @@ JSON files in `results/`.
 
 # Baseline results
 
-Machine: **Apple M4, 24 GB RAM** · Ollama with VRAM-based default context **4096** ·
+Machine: **Apple M4, 24 GB RAM** · Ollama 0.31 with VRAM-based default context **4096**, MLX engine on Metal GPU ·
 model `gemma4:12b` (12.4B, nvfp4 quant, 7.7 GB, max context 256K) · `think: false`,
 `temperature 0`, `num_predict 128`, streaming, prefix-cache defeated (unique hex
 busters, pad-compensated), model freshly unloaded + 1 warmup. 2026-12-18.
