@@ -418,9 +418,11 @@ def calibrate_words(oracle: TokenOracle, words: list[str], target: int,
         c = oracle.count(mk(w))
 
     # Coarse phase: extrapolate with tokens/word, correct at word granularity.
+    # Stop only on undershoot-or-exact (overshoot keeps shrinking, since the
+    # fine phase below can only add tokens, never remove them).
     for _ in range(12):
         e = target - c
-        if abs(e) < max(2, rho):
+        if 0 <= e < max(2, rho):
             break
         dw = max(1, int(abs(e) / rho))
         w2 = min(len(words), w + dw) if e > 0 else max(0, w - dw)
@@ -434,13 +436,14 @@ def calibrate_words(oracle: TokenOracle, words: list[str], target: int,
             rho = max(0.8, min(2.0, abs(c - prev_c) / moved))
     state["w"], state["tokens_per_word"] = w, rho
 
+    if c > target:
+        if w == 0:
+            raise RuntimeError(f"target {target} unreachable: the id letter + task alone "
+                               f"already measure {c} tokens")
+        raise RuntimeError(f"calibration stuck: measured {c} tokens vs target {target}")
     if w == len(words) and target - c > max(4, 0.02 * target):
         raise RuntimeError(f"corpus too small for target {target}: all {len(words)} words "
                            f"measure only {c} tokens")
-
-    if c > target:
-        raise RuntimeError(f"calibration: cannot shrink below {c} tokens "
-                           f"(target {target}) — corpus/filler too dense?")
 
     # Fine phase: one-token pads to land exactly, then a verifying probe.
     pads = target - c
