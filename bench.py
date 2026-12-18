@@ -48,15 +48,18 @@ API = {"generate": "/api/generate", "chat": "/api/chat"}
 LETTERS = "abcdefghijklmnopqrstuvwxyz"  # cache-buster building blocks
 PAD_WORD = "a"  # pad words appended before TASK; each must be exactly one token
 
-# Cache-busters must (a) cost the same number of tokens as each other and
-# (b) actually diverge from every other request in the server's prefix cache.
-# Ollama 0.31's new engine matcher confuses some single-letter prompts (it
-# reports large prefix matches even though the token sequences differ at the
-# letter), so busters are random digit strings: Gemma splits digits one per
-# token (constant count), and verified empirically at startup that each
-# diverges (probe_busters below).
-BUSTER_DIGITS = 8
-BUSTER_BODY_WORDS = 40  # shared-body size used to verify buster divergence
+# Cache busters must (a) cost a KNOWN number of tokens and (b) genuinely
+# diverge from every other request in the server's prefix cache. Ollama
+# 0.31's new engine matcher skips up to ~8 divergent tokens when the
+# surrounding prefix matches, so short busters get absorbed: single letters
+# (1 token) and even same-category digit strings were reported as cached
+# despite differing. A mixed hex uuid buster always genuinely diverges
+# (verified: prompt_eval_cached_count stays at template level), but its
+# token count varies 6-8. Design: calibrate with a fixed ALL-DIGIT buster U0
+# (digits cost exactly one token each, so B0 is constant at 8),
+# and for each measured run compensate with pads: pads_run = pads0 + B0 -
+# B_u where B_u is the run buster's count, premeasured with a tiny probe.
+CAL_BUSTER = "00000000"  # all digits: 8 tokens, shares prefixes with probes
 
 RETRY_ATTEMPTS = 8
 RETRY_BACKOFF_S = 3
@@ -349,10 +352,6 @@ class TokenOracle:
         self._run_seq = 0
 
     def count(self, text: str) -> int:
-        n, _ = self.count_with_cache(text)
-        return n
-
-    def count_with_cache(self, text: str) -> tuple[int, int]:
         payload = build_payload(self.cfg, text, stream=False)
         payload["think"] = False
         payload["options"]["num_predict"] = 1
@@ -369,51 +368,13 @@ class TokenOracle:
         c = meta.get("prompt_eval_count")
         if not c:
             raise RuntimeError(f"oracle probe returned no prompt_eval_count: {str(meta)[:200]}")
-        return c, meta.get("prompt_eval_cached_count", 0)
+        return c
 
-    def probe_busters(self, k: int) -> None:
-        """Verify k+1 two-letter busters that (a) all cost the same token count
-        and (b) all genuinely diverge from each other in the server's prefix
-        cache, checked against a shared body. The new Ollama engine's matcher
-        can report phantom prefix matches for some single-letter prompts (see
-        the BUSTER_SEEDS note), so divergence is verified empirically.
-        pool[0] is reserved for calibration probes, which *want* to share
-        prefixes with each other.
-        """
-        words = [FILLER.split()[i % len(FILLER.split())] for i in range(BUSTER_BODY_WORDS)]
-        shared_body = " ".join(words) + " " + TASK
-
-        rng = random.Random(0xB057)  # deterministic pool per invocation
-        cands = []
-        while len(cands) < 3 * k + 8:
-            s = "".join(rng.choice("0123456789") for _ in range(BUSTER_DIGITS))
-            if s not in cands:
-                cands.append(s)
-        self.count(f"{cands[0]} {shared_body}")  # prime the cache with the shared body
-        counts = {}
-        for b in cands[1:]:
-            counts[b] = self.count_with_cache(f"{b} {shared_body}")
-        common = Counter(n for n, _ in counts.values()).most_common(1)[0][0]
-        verified = [b for b, (n, cached) in counts.items() if n == common and cached <= 5]
-        if len(verified) < k + 1:  # +1: the first buster is reserved for calibration probes
-            raise RuntimeError(f"only {len(verified)} busters verified (same count + genuine "
-                               f"divergence); need {k + 1}")
-        self.pool = verified
-
-    def run_buster(self) -> str:
-        """Buster for the next measured run. Unique across the whole
-        invocation: two prompts that share their first token would let the
-        server's prefix cache hand the later one a partially cached TTFT.
-        pool[0] is reserved for calibration probes, which *want* to share
-        prefixes with each other."""
-        if not self.pool:
-            raise RuntimeError("call probe_busters() first")
-        if self._run_seq >= len(self.pool) - 1:
-            raise RuntimeError(f"ran out of unique cache busters: {self._run_seq} measured runs "
-                               f"but only {len(self.pool) - 1} verified; reduce n or sizes")
-        buster = self.pool[1 + self._run_seq]
-        self._run_seq += 1
-        return buster
+    def buster_count(self, buster: str) -> int:
+        """Token cost of a buster in prompt-initial position, measured with the
+        same fixed surrounding context for every buster (cheap: tiny prompt).
+        The common template+task overhead cancels in differences."""
+        return self.count(f"{buster} {TASK}")
 
 
 def calibrate_words(oracle: TokenOracle, words: list[str], target: int,
@@ -492,11 +453,11 @@ def ladder_words(max_target: int) -> list[str]:
     return fw * (max_target // len(fw) + 4)
 
 
-def build_calibrated_prompt(body_words: list[str], w: int, pads: int, letter: str) -> str:
+def build_calibrated_prompt(body_words: list[str], w: int, pads: int, buster: str) -> str:
     slice_txt = " ".join(body_words[:w])
     if pads:
         slice_txt += " " + " ".join([PAD_WORD] * pads)
-    return f"{letter} {slice_txt} {TASK}"
+    return f"{buster} {slice_txt} {TASK}"
 
 
 def run_one(cfg: Config, prompt: str, i) -> RunResult:
@@ -507,11 +468,28 @@ def run_one(cfg: Config, prompt: str, i) -> RunResult:
 
 
 def run_calibrated(oracle: TokenOracle, cfg: Config, body_words: list[str],
-                   w: int, pads: int, target: int, i: int) -> RunResult:
-    """One measured run of a calibrated prompt. Every measured run gets a
-    unique id letter (vary) so no two runs — across rungs included — share
-    their first token; fixed pins one letter for prompt-cache studies."""
-    buster = oracle.pool[1] if cfg.prompt_cache == "fixed" else oracle.run_buster()
+                   w: int, cal_pads: int, target: int, i: int) -> RunResult:
+    """One measured run of a calibrated prompt.
+
+    Measured runs use a unique mixed-hex buster so no two requests share a
+    prefix (the engine matcher otherwise skips divergent same-category tokens;
+    mixed hex genuinely diverges). The run buster's token count B_u is
+    premeasured cheaply and the pad count compensates: pads_run = cal_pads +
+    B0 - B_u, keeping the prompt exactly on target while never going below
+    zero pads (B0 is the all-digit maximum, 8).
+    """
+    if cfg.prompt_cache == "fixed":
+        buster = CAL_BUSTER
+        pads = cal_pads
+    else:
+        buster = uuid.uuid4().hex[:8]
+        b0 = oracle.buster_count(CAL_BUSTER)
+        b_count = oracle.buster_count(buster)
+        pads = cal_pads + b0 - b_count
+        if pads < 0:
+            raise RuntimeError(f"pad compensation went negative ({pads}): run buster costs "
+                               f"{b_count} tokens vs calibration buster {b0}; pick a longer "
+                               f"all-digit CAL_BUSTER")
     prompt = build_calibrated_prompt(body_words, w, pads, buster)
     r = timed_request(cfg, prompt)
     r.target_tokens = target
@@ -607,9 +585,6 @@ def main(argv=None):
         sizes = parse_sizes(DEFAULT_SIZES)  # corpus implies the default ladder
 
     oracle = TokenOracle(cfg)
-    total_measured = (cfg.n * len(sizes)) if sizes else 0
-    if total_measured:
-        oracle.probe_busters(total_measured)  # 1 cal buster + one unique buster per run
 
     for i in range(cfg.warmup):
         run_one(cfg, cfg.prompt, f"w{i}")
@@ -632,7 +607,7 @@ def main(argv=None):
         state = {}
         groups = []
         for s in sizes:
-            w, pads = calibrate_words(oracle, words, s, oracle.pool[0], state)
+            w, pads = calibrate_words(oracle, words, s, CAL_BUSTER, state)
             print(f"calibrated size {s}: {w} words + {pads} pads "
                   f"({len(words) - w} words unused; {oracle.probes} probes so far)", file=sys.stderr)
             runs = []
