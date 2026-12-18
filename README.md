@@ -14,6 +14,14 @@ against a locally running [Ollama](https://ollama.com) server:
 
 Baseline results on this machine are in [Baseline results](#baseline-results) below.
 
+**Contents:** [Setup](#setup) · [Quick start](#quick-start) · [Flags](#flags) ·
+[Size ladder](#the-size-ladder) · [Corpus mode](#real-text-corpus-mode) ·
+[Reading the summary table](#reading-the-summary-table) ·
+[Prompt design](#prompt-design-for-speed-testing) · [Plots](#plots) ·
+[Hardware (M4/MLX/ANE)](#hardware-what-runs-prefill-and-decode-on-this-m4) ·
+[Gotchas](#gotchas-the-harness-handles-or-that-you-should-know) ·
+[Reproducing](#reproducing--extending) · [Baseline results](#baseline-results)
+
 ---
 
 ## Setup
@@ -45,7 +53,7 @@ Each run prints one trace line; the run ends with a markdown summary table.
 | `--host` | `http://localhost:11434` | Ollama base URL |
 | `--model` | `gemma4:12b` | Model tag to benchmark |
 | `--prompt` | fixed default | Prompt for single-prompt mode (ignored with `--sizes`) |
-| `--endpoint` | `generate` | `generate` (\`/api/generate\`) or `chat` (\`/api/chat\`) |
+| `--endpoint` | `generate` | `generate` — `/api/generate`, or `chat` — `/api/chat` |
 | `-n` | 5 | Measured runs per prompt/size |
 | `--warmup` | 1 | Unmeasured runs first, to pay the model-load cost |
 | `--temperature` | 0.0 | Sampling temperature (0 = stable, repeatable runs) |
@@ -152,9 +160,14 @@ Per-run scatter points with least-squares trendlines (R² in the legend), with t
 best simple model per plot chosen by R² comparison. Regenerate all figures with
 `python3 make_plots.py`; the annotated page is `results/plots.html`.
 
+The prompt-size plots include three series: **gemma4:12b (dense, blue)**,
+the real-code corpus (orange), and **qwen3-coder:30b (3.3B-active MoE, green)** —
+the MoE sits below the dense model on TTFT and above it on decode/prefill
+everywhere.
+
 **TTFT vs prompt size** — quadratic (R² 0.9997) ≈ linear (0.9997) in practice:
 ≈ 7.8 ms/token with mild upward curvature. Small rungs sit slightly above the
-line on the fixed-overhead floor:
+line on the fixed-overhead floor. The MoE tracks the same shape at ~2.9 ms/token:
 
 ![TTFT vs prompt size: linear fit ≈ 7.8 ms per prompt token](results/plot-ttft-vs-prompt.svg)
 
@@ -169,7 +182,8 @@ tokens, not a 1/x overhead effect:
 **Decode rate vs prompt size** — small linear drift (−0.001 tok/s per token ≈
 −4 tok/s across the full 64→3900 range): prompt length taxes TTFT far more than
 throughput. Higher-order fits score similar R² (0.49–0.66) by fitting run-order
-jitter — on a nearly-flat line R² measures noise, not signal:
+jitter — on a nearly-flat line R² measures noise, not signal. The MoE series is
+likewise flat, at ~32–40 tok/s:
 
 ![Decode rate vs prompt size: no trend](results/plot-decode-vs-prompt.svg)
 
@@ -317,8 +331,8 @@ python3 bench.py --no-stream -n 3
 python3 bench.py --sizes "1024,2048,4096,8192" --num-ctx 16384 -n 3
 # With thinking on (TTFT now includes first reasoning token):
 python3 bench.py -n 3 --think
-# Another model:
-python3 bench.py --model qwen3.8:27b --sizes "64,128,256,512,1024,2048,3072,3900" -n 3
+# Another model (the MoE needs the raised wired-limit cap on 24 GB — §Hardware):
+python3 bench.py --model qwen3-coder:30b -n 3
 # Real-text prefill measurement:
 python3 bench.py --corpus some_doc.txt --sizes "128,512,2048" -n 3
 ```
@@ -387,6 +401,8 @@ everywhere:
 | 3072 | 8,321 | 2.9× faster | 32.8 | 370 |
 | 3900 | 11,039 | 2.7× faster | 32.1 | 354 |
 
+- Max deviation from target across all 24 runs: **0 tokens** (exact calibration
+  transfers to other models via the server-oracle).
 - **The active-parameter story, measured**: per-token weight streaming is ~3.3B
   params, not 30B, so decode runs 32–40 tok/s (dense gemma4: 18–25) and TTFT
   lands 2.7–3.1× lower at every rung — with identical memory residency cost
@@ -420,6 +436,20 @@ machine whose working-set budget comfortably exceeds the model (M4 Pro/Max, or
 `sudo sysctl iogpu.wired_limit_mb=0` or reboot.
 
 Raw data: `results/qwen38_smoke.json` (per-run).
+
+### Results at a glance
+
+Same exact-token ladder, n=3, think off, one invocation each:
+
+| model | params total/active | weights | TTFT @64 | TTFT @3900 | decode | prefill |
+|---|---|---:|---:|---:|---:|---:|
+| **qwen3-coder:30b** (MoE) | 30.5B / **3.3B** | 18 GB¹ | **267 ms** | **11.0 s** | **32–40 tok/s** | **243–439 tok/s** |
+| gemma4:12b (dense) | 12.4B / dense | 7.7 GB | 511 ms | 30.3 s | 18–25 tok/s | 131–157 tok/s |
+| qwen3.8:27b (dense, at the memory edge) | 29.7B / dense | 19 GB | 4.2–14 s | not measurable | 0.4 tok/s (thrash) | 26–67 tok/s |
+
+¹ only fits under the raised wired-limit cap (§Hardware). The dense 27B's strong
+community reputation assumes machines with ≥32 GB — on this 24 GB base M4 the
+MoE wins on every axis, measured.
 
 ### How TTFT scaled with prompt length
 
