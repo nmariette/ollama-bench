@@ -4,20 +4,30 @@
 Measures time-to-first-token (TTFT), tokens per second, and inter-token
 latency against a locally running Ollama instance (/api/generate or /api/chat),
 with an optional prompt-length ladder for TTFT scaling tests.
+
+Definitions:
+  ttft            request send -> first streamed token (thinking or visible)
+  ttft_visible    request send -> first *visible* (non-thinking) token
+  server tps      Ollama's own accounting: eval_count / eval_duration
+  client steady   decode-only rate: (tokens-1) / (last_token - first_token)
+  client e2e      tokens / total wall time, TTFT included
 """
 
 import argparse
 import json
 import sys
 import time
-from dataclasses import dataclass
+import urllib.error
+import urllib.request
+import uuid
+from dataclasses import asdict, dataclass
 
 DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_MODEL = "gemma4:12b"
-DEFAULT_PROMPT = (
-    "Summarize the water cycle in three sentences."
-)
+DEFAULT_PROMPT = "Summarize the water cycle in three sentences."
 DEFAULT_SIZES = "8,32,128,512,1024,2048,3072,3900"
+
+API = {"generate": "/api/generate", "chat": "/api/chat"}
 
 
 @dataclass
@@ -35,7 +45,51 @@ class Config:
     sizes: str | None = None
     json_out: str | None = None
     no_stream: bool = False
+    prompt_cache: str = "vary"  # vary | fixed
     verbose: bool = False
+
+
+@dataclass
+class RunResult:
+    prompt: str
+    stream: bool
+    ttft_ms: float | None
+    ttft_visible_ms: float | None
+    tokens_thinking: int
+    tokens_response: int
+    token_gaps_ms: list[float]
+    total_time_ms: float
+    eval_count: int
+    eval_duration_s: float
+    prompt_eval_count: int
+    prompt_eval_cached_count: int
+    prompt_eval_duration_s: float
+    load_duration_s: float
+    done_reason: str
+    text: str
+    thinking_text: str
+
+    @property
+    def n_tokens(self):
+        return self.eval_count or (self.tokens_thinking + self.tokens_response)
+
+    @property
+    def server_tps(self):
+        if self.eval_count and self.eval_duration_s > 0:
+            return self.eval_count / self.eval_duration_s
+        return None
+
+    @property
+    def client_steady_tps(self):
+        if self.ttft_ms is None or not self.token_gaps_ms:
+            return None
+        return (self.n_tokens - 1) / (sum(self.token_gaps_ms) / 1000)
+
+    @property
+    def client_e2e_tps(self):
+        if self.ttft_ms is None or self.total_time_ms <= 0:
+            return None
+        return self.n_tokens / (self.total_time_ms / 1000)
 
 
 def parse_args(argv=None):
@@ -51,7 +105,8 @@ def parse_args(argv=None):
     p.add_argument("-n", "--n", type=int, default=5, help="Runs per measured request (default: %(default)s)")
     p.add_argument("--warmup", type=int, default=1,
                    help="Unmeasured warmup runs first, to pay model load cost (default: %(default)s)")
-    p.add_argument("--temperature", type=float, default=0.0, help="Sampling temperature (default: 0 for stable runs)")
+    p.add_argument("--temperature", type=float, default=0.0,
+                   help="Sampling temperature (default: 0 for stable runs)")
     p.add_argument("--num-predict", type=int, default=128, help="Max output tokens per run (default: %(default)s)")
     p.add_argument("--think", action="store_true",
                    help="Leave the model's thinking/reasoning stream on (off by default)")
@@ -61,16 +116,193 @@ def parse_args(argv=None):
                    help=f"Prompt-length ladder in approximate tokens, comma-separated (default: {DEFAULT_SIZES})")
     p.add_argument("--json-out", default=None, help="Write raw per-run results to this JSON file")
     p.add_argument("--no-stream", action="store_true", help="Benchmark a non-streaming request instead")
+    p.add_argument("--prompt-cache", choices=("vary", "fixed"), default="vary",
+                   help="vary: rotate a unique marker into the prompt so the server's prefix cache never hits "
+                        "(default). fixed: send the identical prompt every run (runs 2+ show cached prompt eval)")
     p.add_argument("-v", "--verbose", action="store_true", help="Per-run trace lines")
     args = p.parse_args(argv)
     return Config(**vars(args))
 
 
+def build_payload(cfg: Config, prompt: str, stream: bool):
+    options = {
+        "temperature": cfg.temperature,
+        "num_predict": cfg.num_predict,
+    }
+    if cfg.num_ctx is not None:
+        options["num_ctx"] = cfg.num_ctx
+    payload = {"model": cfg.model, "stream": stream, "think": cfg.think, "options": options}
+    if cfg.endpoint == "generate":
+        payload["prompt"] = prompt
+    else:
+        payload["messages"] = [{"role": "user", "content": prompt}]
+    return payload
+
+
+def timed_request(cfg: Config, prompt: str) -> RunResult:
+    """Run one request and time it. Streams NDJSON unless cfg.no_stream."""
+    stream = not cfg.no_stream
+    url = cfg.host + API[cfg.endpoint]
+    payload = build_payload(cfg, prompt, stream)
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    think_buf, text_buf = [], []
+
+    if stream:
+        t0 = time.perf_counter()
+        prev_t = None
+        ttft = None
+        ttft_visible = None
+        tokens_thinking = 0
+        tokens_response = 0
+        gaps = []
+        try:
+            resp = urllib.request.urlopen(req, timeout=None)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")[:300]
+            raise RuntimeError(f"{cfg.endpoint} returned HTTP {e.code}: {body}") from e
+        with resp:
+            meta = None
+            for raw in resp:
+                line = raw.strip()
+                if not line:
+                    continue
+                try:
+                    chunk = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if cfg.endpoint == "generate":
+                    think_txt, vis_txt = chunk.get("thinking") or "", chunk.get("response") or ""
+                else:
+                    msg = chunk.get("message") or {}
+                    think_txt, vis_txt = msg.get("thinking") or "", msg.get("content") or ""
+                if chunk.get("done"):
+                    meta = chunk
+                    break
+                now = time.perf_counter()
+                if think_txt:
+                    tokens_thinking += 1
+                    think_buf.append(think_txt)
+                    if ttft is None:
+                        ttft = now - t0
+                    if prev_t is not None:
+                        gaps.append((now - prev_t) * 1000)
+                    prev_t = now
+                if vis_txt:
+                    tokens_response += 1
+                    text_buf.append(vis_txt)
+                    if ttft is None:
+                        ttft = now - t0
+                    if ttft_visible is None:
+                        ttft_visible = now - t0
+                    if prev_t is not None:
+                        gaps.append((now - prev_t) * 1000)
+                    prev_t = now
+        if meta is None:
+            raise RuntimeError(f"{cfg.endpoint}: stream ended without a done chunk")
+        return RunResult(
+            prompt=prompt,
+            stream=True,
+            ttft_ms=ttft * 1000 if ttft is not None else None,
+            ttft_visible_ms=ttft_visible * 1000 if ttft_visible is not None else None,
+            tokens_thinking=tokens_thinking,
+            tokens_response=tokens_response,
+            token_gaps_ms=gaps,
+            total_time_ms=(time.perf_counter() - t0) * 1000,
+            eval_count=meta.get("eval_count", 0),
+            eval_duration_s=meta.get("eval_duration", 0) / 1e9,
+            prompt_eval_count=meta.get("prompt_eval_count", 0),
+            prompt_eval_cached_count=meta.get("prompt_eval_cached_count", 0),
+            prompt_eval_duration_s=meta.get("prompt_eval_duration", 0) / 1e9,
+            load_duration_s=meta.get("load_duration", 0) / 1e9,
+            done_reason=meta.get("done_reason", ""),
+            text="".join(text_buf),
+            thinking_text="".join(think_buf),
+        )
+
+    # Non-streaming: single JSON blob, token-level timing unavailable.
+    t0 = time.perf_counter()
+    try:
+        resp = urllib.request.urlopen(req, timeout=None)
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "replace")[:300]
+        raise RuntimeError(f"{cfg.endpoint} returned HTTP {e.code}: {body}") from e
+    with resp:
+        meta = json.loads(resp.read())
+    total_ms = (time.perf_counter() - t0) * 1000
+    return RunResult(
+        prompt=prompt,
+        stream=False,
+        ttft_ms=None,
+        ttft_visible_ms=None,
+        tokens_thinking=0,
+        tokens_response=len(meta.get("response", "")) if cfg.endpoint == "generate" else 0,
+        token_gaps_ms=[],
+        total_time_ms=total_ms,
+        eval_count=meta.get("eval_count", 0),
+        eval_duration_s=meta.get("eval_duration", 0) / 1e9,
+        prompt_eval_count=meta.get("prompt_eval_count", 0),
+        prompt_eval_cached_count=meta.get("prompt_eval_cached_count", 0),
+        prompt_eval_duration_s=meta.get("prompt_eval_duration", 0) / 1e9,
+        load_duration_s=meta.get("load_duration", 0) / 1e9,
+        done_reason=meta.get("done_reason", ""),
+        text=meta.get("response", "") if cfg.endpoint == "generate"
+        else (meta.get("message") or {}).get("content", ""),
+        thinking_text=meta.get("thinking", "") if cfg.endpoint == "generate"
+        else (meta.get("message") or {}).get("thinking", ""),
+    )
+
+
+def run_one(cfg: Config, prompt: str, i: int) -> RunResult:
+    """One measured run; injects a unique prefix unless prompt-cache=fixed."""
+    if cfg.prompt_cache == "vary":
+        # Random id *first* => the very first token differs every run, so the
+        # server's prompt-prefix (KV) cache never hits and each run pays the
+        # real prompt-eval cost. (fixed: runs 2+ hit the cache.)
+        prompt = f"{uuid.uuid4().hex[:8]} [bench r{i}] {prompt}"
+    return timed_request(cfg, prompt)
+
+
+def trace_line(r: RunResult, label: str) -> str:
+    parts = [
+        label,
+        f"ttft {r.ttft_ms:.1f}ms" if r.ttft_ms is not None else "ttft - (non-stream)",
+        f"vis {r.ttft_visible_ms:.1f}ms" if r.ttft_visible_ms is not None else "",
+        f"tokens {r.n_tokens}" + (f" (+{r.tokens_thinking} think)" if r.tokens_thinking else ""),
+        f"srv {r.server_tps:.1f} tok/s" if r.server_tps else "",
+        f"steady {r.client_steady_tps:.1f}" if r.client_steady_tps else "",
+        f"e2e {r.client_e2e_tps:.1f}" if r.client_e2e_tps else "",
+        f"p-eval {r.prompt_eval_duration_s * 1000:.0f}ms" if r.prompt_eval_duration_s else "",
+        f"cache {r.prompt_eval_cached_count}" if r.prompt_eval_cached_count else "",  # template header only
+        f"done={r.done_reason}",
+    ]
+    return " | ".join(p for p in parts if p)
+
+
 def main(argv=None):
     cfg = parse_args(argv)
-    print(f"config: {cfg}", file=sys.stderr)
-    print("bench: not implemented yet", file=sys.stderr)
-    return 1
+
+    for i in range(cfg.warmup):
+        run_one(cfg, cfg.prompt, f"w{i}")
+
+    runs = []
+    for i in range(cfg.n):
+        r = run_one(cfg, cfg.prompt, i)
+        runs.append(r)
+        print(trace_line(r, f"run {i}"))
+        if cfg.verbose:
+            snippet = r.text.replace("\n", " ")[:120]
+            print(f"    text: {snippet!r}")
+
+    if cfg.json_out:
+        with open(cfg.json_out, "w") as f:
+            json.dump({"config": asdict(cfg), "runs": [asdict(r) for r in runs]}, f, indent=2)
+        print(f"wrote {cfg.json_out}")
+    return 0
 
 
 if __name__ == "__main__":

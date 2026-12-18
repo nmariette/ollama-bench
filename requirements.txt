@@ -1,1 +1,1 @@
-requests>=2.31
+# No dependencies — stdlib only (urllib). Any Python 3.10+ works.
