@@ -45,6 +45,25 @@ TASK = "Then list as many distinct animals as you can, one per line, no commenta
 
 API = {"generate": "/api/generate", "chat": "/api/chat"}
 
+
+def model_show(cfg: "Config") -> dict:
+    """Query /api/show: capabilities list and the model's max context length."""
+    req = urllib.request.Request(
+        cfg.host + "/api/show",
+        data=json.dumps({"model": cfg.model}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    resp = _urlopen_with_retry(req, what="model preflight")
+    with resp:
+        d = json.loads(resp.read())
+    caps = d.get("capabilities") or []
+    max_ctx = None
+    for k, v in (d.get("model_info") or {}).items():
+        if k.endswith("context_length"):
+            max_ctx = v
+    return caps, max_ctx
+
 LETTERS = "abcdefghijklmnopqrstuvwxyz"  # cache-buster building blocks
 PAD_WORD = "a"  # pad words appended before TASK; each must be exactly one token
 
@@ -82,6 +101,7 @@ class Config:
     json_out: str | None = None
     no_stream: bool = False
     prompt_cache: str = "vary"  # vary | fixed
+    think_supported: bool = False
     verbose: bool = False
 
 
@@ -177,7 +197,9 @@ def build_payload(cfg: Config, prompt: str, stream: bool):
     }
     if cfg.num_ctx is not None:
         options["num_ctx"] = cfg.num_ctx
-    payload = {"model": cfg.model, "stream": stream, "think": cfg.think, "options": options}
+    payload = {"model": cfg.model, "stream": stream, "options": options}
+    if cfg.think or cfg.think_supported:
+        payload["think"] = cfg.think  # models without thinking capability get no field
     if cfg.endpoint == "generate":
         payload["prompt"] = prompt
     else:
@@ -324,6 +346,11 @@ def _urlopen_with_retry(req, what="request"):
             return urllib.request.urlopen(req, timeout=None)
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "replace")[:200]
+            if "requires" in body and "available" in body:
+                raise RuntimeError(
+                    f"{what}: the model will not load on this server — {body}. "
+                    f"Hints: `ollama stop` other models, pass --num-ctx to shrink KV, "
+                    f"or benchmark a smaller model/quant.") from e
             if e.code < 500:
                 raise RuntimeError(f"{what} returned HTTP {e.code}: {body}") from e
             last_err = f"HTTP {e.code}: {body}"
@@ -584,13 +611,16 @@ def main(argv=None):
     if cfg.corpus and sizes is None:
         sizes = parse_sizes(DEFAULT_SIZES)  # corpus implies the default ladder
 
+    caps, model_max_ctx = model_show(cfg)
+    cfg.think_supported = "thinking" in caps
+    print(f"model {cfg.model}: capabilities={caps}, max context={model_max_ctx or '?'}", file=sys.stderr)
     oracle = TokenOracle(cfg)
 
     for i in range(cfg.warmup):
         run_one(cfg, cfg.prompt, f"w{i}")
 
     if sizes is not None:
-        effective_ctx = cfg.num_ctx or 4096  # Ollama's vram-based default
+        effective_ctx = cfg.num_ctx or min(model_max_ctx or 4096, 4096)  # vram default caps at 4k on this box
         for s in sizes:
             if s + cfg.num_predict + 50 > effective_ctx:
                 print(f"WARNING: size {s} + {cfg.num_predict} output tokens will not fit the "
