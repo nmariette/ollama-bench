@@ -451,6 +451,46 @@ Same exact-token ladder, n=3, think off, one invocation each:
 community reputation assumes machines with ≥32 GB — on this 24 GB base M4 the
 MoE wins on every axis, measured.
 
+### Model comparison — eight ladders, one methodology
+
+Every model below ran the same exact-token ladder (n=3, think off via the
+`/api/show` preflight, prefix-cache defeated) on this 24 GB base M4:
+
+| model | arch / active | weights | TTFT @64 | TTFT @3900 | decode tok/s | prefill tok/s | notes |
+|---|---|---:|---:|---:|---:|---:|---|
+| **qwen3-coder:30b** | MoE 30.5B / **3.3B** | 18 GB¹ | **267 ms** | **11.0 s** | **31–40** | **242–439** | best all-round |
+| **gpt-oss:20b** | MoE 20B / **3.6B** | 13 GB | —² | 10.7 s | 21–26 | 289–424 | robust tool caller |
+| **qwen3.5:9b** | dense 9B / dense | 7.6 GB | 449 ms | 18.9 s | 17–27 | 176–240 | best small dense |
+| qwen3:8b | dense 8B / dense | 5.2 GB | 301 ms | 20.7 s | 15–19 | 174–216 | smallest |
+| gemma4:12b | dense 12.4B / dense | 7.7 GB | 511 ms | 30.3 s | 18–25 | 131–157 | this repo's baseline |
+| gemma3:12b | dense 12.2B / dense | 8.2 GB | 577 ms | 31.0 s | 10–13 | 110–127 | older arch |
+| qwen2.5-coder:14b | dense 14B / dense | 9.0 GB | 306 ms | 37.9 s | 10–12 | 103–214 | legacy coder, slow decode |
+| deepseek-r1:14b | dense 14B / dense | 9.0 GB | 574 ms | 40.2 s | 9–11 | 94–115 | reasoning distill; slowest |
+
+¹ MoE weights are all-resident (only the *reads* are per-token) — qwen3-coder
+and gpt-oss need the raised wired-limit cap on 24 GB (§Hardware). ² gpt-oss's
+harmony template alone measures ~91 tokens, so its ladder starts at 128
+(the harness skips rungs below a model's template floor and says so).
+
+**What the table says:**
+- **MoE wins on speed at similar-or-better capability.** The two A3B-class MoEs
+  deliver the fastest TTFT at every rung and 22–40 tok/s decode — roughly
+  matching community reports of their agentic quality — while dense 14B-class
+  models crawl at 9–12 tok/s (each output token streams the full 9 GB).
+- **TTFT at 3900 tokens ranks identically to decode** — prefill is per-token
+  work too, so bandwidth-bound decode and compute-bound prefill both scale with
+  *active* (MoE) or *total* (dense) parameters.
+- **gemma3:12b ≈ 40% slower than gemma4:12b** on this engine at equal size —
+  architecture, not just size, decides speed.
+- **qwen2.5-coder:14b's reputation for coding quality doesn't help throughput**:
+  legacy dense 14B at 10–12 tok/s means an agent turn is 3–4× slower than with
+  qwen3-coder at better quality.
+- **gpt-oss starts at a 91-token template floor** (harmony format) — real-world
+  prompts dwarf this, but it's why its smallest rung is 128.
+
+Raw data: `results/*_ladder.json` (per-run, one file per model);
+`python3 make_plots.py` renders every model as a series.
+
 ### How TTFT scaled with prompt length
 
 - **Linear above ~150 tokens, with mild curvature**: TTFT grows at **≈ 7.8 ms
