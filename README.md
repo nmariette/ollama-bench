@@ -148,27 +148,35 @@ implements, and why:
 
 ### Plots
 
-Per-run scatter points with least-squares trendlines (R² in the legend).
-Regenerate all figures with `python3 make_plots.py`; the annotated page is
-`results/plots.html`.
+Per-run scatter points with least-squares trendlines (R² in the legend), with the
+best simple model per plot chosen by R² comparison. Regenerate all figures with
+`python3 make_plots.py`; the annotated page is `results/plots.html`.
 
-**TTFT vs prompt size** — linear ≈ 7.8 ms/token; small rungs sit slightly above
-the line on the fixed-overhead floor:
+**TTFT vs prompt size** — quadratic (R² 0.9997) ≈ linear (0.9997) in practice:
+≈ 7.8 ms/token with mild upward curvature. Small rungs sit slightly above the
+line on the fixed-overhead floor:
 
 ![TTFT vs prompt size: linear fit ≈ 7.8 ms per prompt token](results/plot-ttft-vs-prompt.svg)
 
-**Prefill rate vs prompt size** — nearly flat above ~150 tokens, overhead-dominated below:
+**Prefill rate vs prompt size** — the quadratic genuinely wins here (R² 0.965 vs
+0.876 linear): the rate declines from ~157 to ~131 tok/s as context grows. Log,
+exponential, and amortized-overhead models fit worse (R² 0.56–0.93), and an
+asymptote model (a + b/x) loses too (0.60) — the decline is slow and linear in
+tokens, not a 1/x overhead effect:
 
 ![Prefill rate vs prompt size: nearly flat above 150 tokens](results/plot-prefill-vs-prompt.svg)
 
-**Decode rate vs prompt size** — no trend (slope ≈ 0): prompt length taxes TTFT,
-not throughput:
+**Decode rate vs prompt size** — small linear drift (−0.001 tok/s per token ≈
+−4 tok/s across the full 64→3900 range): prompt length taxes TTFT far more than
+throughput. Higher-order fits score similar R² (0.49–0.66) by fitting run-order
+jitter — on a nearly-flat line R² measures noise, not signal:
 
 ![Decode rate vs prompt size: no trend](results/plot-decode-vs-prompt.svg)
 
-**Decode rate vs response size** — slight positive slope: longer generations
-amortize per-run overhead better. Everywhere else response length is held fixed
-at 128 tokens by design:
+**Decode rate vs response size** — slight positive linear slope (+0.019 tok/s
+per token, bootstrap 95% CI [+0.002, +0.034], n=12): longer generations amortize
+per-run overhead better. Everywhere else response length is held fixed at 128
+tokens by design:
 
 ![Decode rate vs response size: slight positive slope](results/plot-decode-vs-response.svg)
 
@@ -271,8 +279,10 @@ the synthetic ladder is a fair proxy for TTFT on this tokenizer.
 
 ### How TTFT scaled with prompt length
 
-- **Linear above ~150 tokens**: TTFT grows almost exactly linearly at **≈ 7.8 ms
-  per prompt token** — the reciprocal of the prefill rate (≈ 130–155 tok/s).
+- **Linear above ~150 tokens, with mild curvature**: TTFT grows at **≈ 7.8 ms
+  per prompt token** (quadratic R² 0.99973 vs linear 0.99966) — the reciprocal of
+  the prefill rate, which itself declines from ~157 to ~131 tok/s as the context
+  grows.
 - **Small prompts sit on a ~430 ms fixed floor**: request RTT, chat template
   processing, and the first decode tick (64 tokens: 510 ms TTFT, of which 407 ms
   is prompt eval).

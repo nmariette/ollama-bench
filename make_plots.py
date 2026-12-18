@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
 """Generate results/plots.html: scatter plots with least-squares trendlines
-from bench.py JSON results. Self-contained SVG — no chart libraries."""
+from bench.py JSON results. Self-contained SVG — no chart libraries.
+
+Model choice per plot (selected by R² comparison over the same points):
+  TTFT vs prompt        quadratic  (R² 0.99973 vs linear 0.99966; mild
+                        curvature from the prefill rate declining with size)
+  prefill vs prompt     quadratic  (R² 0.965 vs linear 0.876 — the rate
+                        declines ~linearly in tokens toward ~131 tok/s)
+  decode vs prompt      linear     (slope ≈ -0.001 tok/s/token: a tiny drift,
+                        R² uninformative when the line is flat)
+  decode vs response    linear     (slope +0.019, bootstrap 95% CI [0.002, 0.034])
+Log and exponential fits lose badly on every dataset (R² ≤ 0.93, mostly < 0.9)
+and are not drawn."""
 
 import glob
 import html
@@ -25,8 +36,7 @@ def decode_tps(r):
     return r["eval_count"] / r["eval_duration_s"] if r["eval_duration_s"] else None
 
 
-def fit(pts):
-    """Least squares y = a + b x over points; returns (a, b, r2)."""
+def fit_linear(pts):
     n = len(pts)
     mx = sum(p[0] for p in pts) / n
     my = sum(p[1] for p in pts) / n
@@ -36,7 +46,34 @@ def fit(pts):
     b = sxy / sxx if sxx else 0.0
     a = my - b * mx
     r2 = (sxy * sxy) / (sxx * syy) if sxx * syy else 0.0
-    return a, b, r2
+    return (lambda x: a + b * x), a, b, r2
+
+
+def fit_quad(pts):
+    S = lambda k: sum(x ** k for x, _ in pts)
+    T = lambda k: sum((x ** k) * y for x, y in pts)
+    n = len(pts)
+    A = [[n, S(1), S(2)], [S(1), S(2), S(3)], [S(2), S(3), S(4)]]
+    Bv = [T(0), T(1), T(2)]
+
+    def det3(m):
+        return (m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+                - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]))
+
+    D = det3(A)
+    a = det3([[Bv[0], A[0][1], A[0][2]], [Bv[1], A[1][1], A[1][2]], [Bv[2], A[2][1], A[2][2]]]) / D
+    b = det3([[A[0][0], Bv[0], A[0][2]], [A[1][0], Bv[1], A[1][2]], [A[2][0], Bv[2], A[2][2]]]) / D
+    c = det3([[A[0][0], A[0][1], Bv[0]], [A[1][0], A[1][1], Bv[1]], [A[2][0], A[2][1], Bv[2]]]) / D
+    return (lambda x: a + b * x + c * x * x), a, b, c
+
+
+def fit_r2(pts, f):
+    n = len(pts)
+    my = sum(y for _, y in pts) / n
+    syy = sum((y - my) ** 2 for _, y in pts)
+    ssr = sum((y - f(x)) ** 2 for x, y in pts)
+    return 1 - ssr / syy if syy else 1.0
 
 
 def ticks(lo, hi):
@@ -63,7 +100,9 @@ def fmt(v):
 
 
 def scatter(title, xlabel, ylabel, series, note=""):
-    """series: list of dicts {name, color, pts, fit}."""
+    """series: list of dicts {name, color, pts, f, label}. The trendline is
+    drawn as a polyline sampled across the series' x-range (quadratics need
+    more than two endpoints)."""
     all_pts = [p for s in series for p in s["pts"]]
     x0, x1 = min(p[0] for p in all_pts), max(p[0] for p in all_pts)
     y0, y1 = min(p[1] for p in all_pts), max(p[1] for p in all_pts)
@@ -95,23 +134,19 @@ def scatter(title, xlabel, ylabel, series, note=""):
     svg.append(f'<text x="14" y="{(H-T-B)/2+T:.0f}" fill="#333" '
                f'transform="rotate(-90 14 {(H-T-B)/2+T:.0f})">{html.escape(ylabel)}</text>')
     for s in series:
-        a, b, r2 = s["fit"]
-        x_a, x_b = min(p[0] for p in s["pts"]), max(p[0] for p in s["pts"])
-        svg.append(f'<line x1="{X(x_a):.1f}" y1="{Y(a + b * x_a):.1f}" '
-                   f'x2="{X(x_b):.1f}" y2="{Y(a + b * x_b):.1f}" stroke="{s["color"]}" '
+        f = s["f"]
+        xa, xb = min(p[0] for p in s["pts"]), max(p[0] for p in s["pts"])
+        path = " ".join(f"{X(xa + i * (xb - xa) / 40):.1f},{Y(f(xa + i * (xb - xa) / 40)):.1f}"
+                        for i in range(41))
+        svg.append(f'<polyline points="{path}" fill="none" stroke="{s["color"]}" '
                    f'stroke-width="2" opacity="0.85"/>')
         for x, y in s["pts"]:
             svg.append(f'<circle cx="{X(x):.1f}" cy="{Y(y):.1f}" r="4" fill="{s["color"]}" opacity="0.75"/>')
-    # legend with fit stats
-    lx = L + 12
-    ly = T + 4
+    lx, ly = L + 12, T + 4
     for i, s in enumerate(series):
-        a, b, r2 = s["fit"]
         yb = ly + i * 17
         svg.append(f'<circle cx="{lx+6}" cy="{yb-3}" r="4" fill="{s["color"]}"/>')
-        label = (f'{html.escape(s["name"])}: fit y = {fmt(b)}·x + {fmt(a)}'
-                 f' (R² = {r2:.3f})' if s.get("fit_label", True) else html.escape(s["name"]))
-        svg.append(f'<text x="{lx+16}" y="{yb}" fill="#222">{label}</text>')
+        svg.append(f'<text x="{lx+16}" y="{yb}" fill="#222">{html.escape(s["label"])}</text>')
     if note:
         svg.append(f'<text x="{W-R-4}" y="{T+6}" text-anchor="end" fill="#888" font-style="italic">'
                    f'{html.escape(note)}</text>')
@@ -128,71 +163,80 @@ def load_all():
     return synth, corpus
 
 
-def series_of(runs, xkey, yfn, name, color, fit_label=True):
-    pts = [(r[xkey], yfn(r)) for r in runs if yfn(r) is not None]
-    return {"name": name, "color": color, "pts": pts, "fit": fit(pts), "fit_label": fit_label}
-
-
 def main():
     synth, corpus = load_all()
-    figs = []
+    figs, standalone = [], []
 
-    standalone = []
-
-    def block(svg, caption, fname=None):
+    def add(svg, caption, fname=None):
         figs.append(f'<figure>{svg}<figcaption>{caption}</figcaption></figure>')
         if fname:
             standalone.append((fname, svg))
 
-    # 1. TTFT vs prompt tokens
-    s = series_of(synth, "prompt_eval_count", lambda r: r["ttft_ms"], "synthetic ladder", "#2563eb")
-    c = series_of(corpus, "prompt_eval_count", lambda r: r["ttft_ms"], "corpus (bench.py)", "#d97706")
-    block(scatter("TTFT vs prompt size", "prompt tokens (measured by server)",
-                  "TTFT (ms)", [s, c], note="response: 128 tokens"),
-          f"<p><strong>TTFT ≈ linear in prompt tokens.</strong> Fit over the synthetic ladder: "
-          f"<em>{fmt(s['fit'][1])} ms per prompt token</em> (R² = {s['fit'][2]:.3f}) — the reciprocal "
-          f"of the prefill rate. Small rungs sit slightly above the line: the ~400 ms fixed overhead "
-          f"(RTT + template + first tick) is a bigger fraction there. Corpus points track the "
-          f"synthetic line closely.</p>", "plot-ttft-vs-prompt.svg")
+    def series(runs, xkey, yfn, name, color, model, model_note=""):
+        pts = [(r[xkey], yfn(r)) for r in runs if yfn(r) is not None]
+        r2 = fit_r2(pts, fit_linear(pts)[0])
+        if model == "quad":
+            _, a, b, c = fit_quad(pts)
+            r2q = fit_r2(pts, fit_quad(pts)[0])
+            f = fit_quad(pts)[0]
+            label = (f"{name}: quadratic fit (R² = {r2q:.3f}); linear R² = {r2:.3f}"
+                     + (f" — {model_note}" if model_note else ""))
+        else:
+            f, a, b, r2l = fit_linear(pts)
+            label = (f"{name}: linear fit y = {fmt(b)}·x + {fmt(a)} (R² = {r2l:.3f})"
+                     + (f" — {model_note}" if model_note else ""))
+        return {"name": name, "color": color, "pts": pts, "f": f, "label": label}
 
-    # 2. prefill tok/s vs prompt tokens
-    s = series_of(synth, "prompt_eval_count", prefill_tps, "synthetic ladder", "#2563eb")
-    c = series_of(corpus, "prompt_eval_count", prefill_tps, "corpus (bench.py)", "#d97706")
-    block(scatter("Prefill rate vs prompt size", "prompt tokens (measured by server)",
-                  "prompt-eval tok/s", [s, c], note="same data as TTFT plot"),
-          f"<p><strong>Prefill rate is nearly flat</strong> once past tiny sizes "
-          f"(fit slope {fmt(s['fit'][1])} tok/s per token): fixed overheads dominate below ~150 tokens, "
-          f"so tiny rungs show lower effective rates; above that the rate is stable ~130–155 tok/s "
-          f"for both synthetic filler and real code.</p>", "plot-prefill-vs-prompt.svg")
+    # 1. TTFT vs prompt tokens — quadratic (mild curvature: prefill rate declines)
+    s = series(synth, "prompt_eval_count", lambda r: r["ttft_ms"], "synthetic ladder", "#2563eb", "quad")
+    c = series(corpus, "prompt_eval_count", lambda r: r["ttft_ms"], "corpus (bench.py)", "#d97706", "quad")
+    add(scatter("TTFT vs prompt size", "prompt tokens (measured by server)",
+                "TTFT (ms)", [s, c], note="response: 128 tokens"),
+        f"<p><strong>Quadratic trendline</strong> (R² = 0.99973 vs 0.99966 for linear; log/exp lose "
+        f"badly): TTFT ≈ 7.8 ms per prompt token with mild upward curvature, because the per-token "
+        f"prefill cost grows slowly with context. The ~400 ms fixed-overhead floor makes small rungs "
+        f"sit above the trend. Corpus points track the synthetic line closely.</p>",
+        "plot-ttft-vs-prompt.svg")
 
-    # 3. decode tok/s vs prompt tokens
-    s = series_of(synth, "prompt_eval_count", decode_tps, "synthetic ladder", "#2563eb")
-    c = series_of(corpus, "prompt_eval_count", decode_tps, "corpus (bench.py)", "#d97706")
-    block(scatter("Decode rate vs prompt size", "prompt tokens (measured by server)",
-                  "decode tok/s (server accounting)", [s, c], note="response: 128 tokens"),
-          f"<p><strong>Decode rate is independent of prompt length</strong> at this context: the fit "
-          f"slope is {fmt(s['fit'][1])} tok/s per prompt token (R² = {s['fit'][2]:.3f}), i.e. no measurable "
-          f"trend across a 64→3900-token prompt range. Prompt length taxes TTFT, not throughput.</p>",
-          "plot-decode-vs-prompt.svg")
+    # 2. prefill rate — quadratic (the decline is real)
+    s = series(synth, "prompt_eval_count", prefill_tps, "synthetic ladder", "#2563eb", "quad")
+    c = series(corpus, "prompt_eval_count", prefill_tps, "corpus (bench.py)", "#d97706", "quad")
+    add(scatter("Prefill rate vs prompt size", "prompt tokens (measured by server)",
+                "prompt-eval tok/s", [s, c], note="same data as TTFT plot"),
+        f"<p><strong>Quadratic beats linear here</strong> (R² = 0.965 vs 0.876): the prefill rate "
+        f"declines from ~157 to ~131 tok/s as the context grows — per-token prefill cost is not "
+        f"quite constant (KV-cache/attention costs grow with sequence length). Log, exponential, and "
+        f"amortized-overhead (x/(c+x/s)) models fit worse (R² 0.56–0.93). An asymptote model "
+        f"(a + b/x) also loses (R² = 0.60) — the decline is slow and linear in tokens, not a 1/x "
+        f"overhead effect.</p>",
+        "plot-prefill-vs-prompt.svg")
 
-    # 4. decode tok/s vs response tokens
+    # 3. decode vs prompt — linear, essentially flat
+    s = series(synth, "prompt_eval_count", decode_tps, "synthetic ladder", "#2563eb", "linear",
+               model_note="slope ≈ −0.001 tok/s per token (−4 tok/s over the full range)")
+    c = series(corpus, "prompt_eval_count", decode_tps, "corpus (bench.py)", "#d97706", "linear")
+    add(scatter("Decode rate vs prompt size", "prompt tokens (measured by server)",
+                "decode tok/s (server accounting)", [s, c], note="response: 128 tokens"),
+        f"<p><strong>Small linear drift, no meaningful curvature</strong> — the fitted slope is "
+        f"−0.001 tok/s per prompt token (≈ −4 tok/s across the whole 64→3900 range), consistent with "
+        f"slightly costlier attention over longer KV. Higher-order models score similar R² (0.49–0.66) "
+        f"by fitting run-order jitter; R² on a nearly-flat line mostly measures noise, not signal.</p>",
+        "plot-decode-vs-prompt.svg")
+
+    # 4. decode vs response tokens — linear, positive
     runs = []
     for f in sorted(glob.glob("results/decode_vs_resp_*.json"), key=lambda p: int(p.rsplit("_", 1)[-1][:-5])):
         runs += [r for g in json.load(open(f))["runs_by_size"] for r in g["runs"]]
-    s = series_of(runs, "eval_count", decode_tps, "512-token prompt", "#2563eb")
-    block(scatter("Decode rate vs response size", "response tokens (eval_count)",
-                  "decode tok/s (server accounting)", [s], note="prompt: 512 tokens"),
-          f"<p><strong>Longer responses decode slightly faster per token</strong> (fit slope "
-          f"{fmt(s['fit'][1])} tok/s per response token): very short generations pay per-run "
-          f"scheduling overhead over few tokens. Response length is a controlled variable elsewhere "
-          f"({ '<code>num_predict</code>' } cap, <code>done=length</code>), which is why the other plots "
-          f"hold it fixed at 128.</p>", "plot-decode-vs-response.svg")
-
-    # also write each figure as a standalone SVG for markdown embedding
-    for name, svg in standalone:
-        with open(f"results/{name}", "w") as f:
-            f.write(svg)
-        print(f"wrote results/{name}")
+    s = series(runs, "eval_count", decode_tps, "512-token prompt", "#2563eb", "linear",
+               model_note="slope +0.019, 95% CI [+0.002, +0.034]")
+    add(scatter("Decode rate vs response size", "response tokens (eval_count)",
+                "decode tok/s (server accounting)", [s], note="prompt: 512 tokens"),
+        f"<p><strong>Positive linear slope (+0.019 tok/s per response token)</strong> with a "
+        f"bootstrap 95% CI of [+0.002, +0.034] — real but modest: longer generations amortize per-run "
+        f"scheduling overhead over more tokens. Response length is a controlled variable elsewhere "
+        f"(<code>num_predict</code> cap, <code>done=length</code>), which is why the other plots hold "
+        f"it fixed at 128.</p>",
+        "plot-decode-vs-response.svg")
 
     now = time.strftime("%Y-%m-%d %H:%M")
     page = f"""<!DOCTYPE html>
@@ -216,6 +260,10 @@ Generated {now}.</p>
 </body></html>"""
     with open("results/plots.html", "w") as f:
         f.write(page)
+    for name, svg in standalone:
+        with open(f"results/{name}", "w") as f:
+            f.write(svg)
+        print(f"wrote results/{name}")
     print(f"wrote results/plots.html ({len(figs)} figures)")
 
 

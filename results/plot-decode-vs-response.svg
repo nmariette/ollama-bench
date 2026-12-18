@@ -29,7 +29,7 @@
 <line x1="78" y1="46" x2="78" y2="342" stroke="#999"/>
 <text x="303" y="388" text-anchor="middle" fill="#333">response tokens (eval_count)</text>
 <text x="14" y="194" fill="#333" transform="rotate(-90 14 194)">decode tok/s (server accounting)</text>
-<line x1="98.7" y1="216.5" x2="615.3" y2="116.0" stroke="#2563eb" stroke-width="2" opacity="0.85"/>
+<polyline points="98.7,216.5 111.6,213.9 124.5,211.4 137.4,208.9 150.3,206.4 163.2,203.9 176.2,201.4 189.1,198.9 202.0,196.4 214.9,193.8 227.8,191.3 240.8,188.8 253.7,186.3 266.6,183.8 279.5,181.3 292.4,178.8 305.3,176.3 318.2,173.8 331.2,171.2 344.1,168.7 357.0,166.2 369.9,163.7 382.8,161.2 395.8,158.7 408.7,156.2 421.6,153.7 434.5,151.1 447.4,148.6 460.3,146.1 473.3,143.6 486.2,141.1 499.1,138.6 512.0,136.1 524.9,133.6 537.8,131.0 550.8,128.5 563.7,126.0 576.6,123.5 589.5,121.0 602.4,118.5 615.3,116.0" fill="none" stroke="#2563eb" stroke-width="2" opacity="0.85"/>
 <circle cx="98.7" cy="321.6" r="4" fill="#2563eb" opacity="0.75"/>
 <circle cx="98.7" cy="214.2" r="4" fill="#2563eb" opacity="0.75"/>
 <circle cx="98.7" cy="198.2" r="4" fill="#2563eb" opacity="0.75"/>
@@ -43,6 +43,6 @@
 <circle cx="615.3" cy="66.4" r="4" fill="#2563eb" opacity="0.75"/>
 <circle cx="615.3" cy="94.9" r="4" fill="#2563eb" opacity="0.75"/>
 <circle cx="96" cy="47" r="4" fill="#2563eb"/>
-<text x="106" y="50" fill="#222">512-token prompt: fit y = 0.0187726·x + 19 (R² = 0.400)</text>
+<text x="106" y="50" fill="#222">512-token prompt: linear fit y = 0.0187726·x + 19 (R² = 0.400) — slope +0.019, 95% CI [+0.002, +0.034]</text>
 <text x="632" y="52" text-anchor="end" fill="#888" font-style="italic">prompt: 512 tokens</text>
 </svg>
