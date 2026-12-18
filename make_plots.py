@@ -151,6 +151,8 @@ def scatter(title, xlabel, ylabel, series, note=""):
     svg.append(f'<text x="14" y="{(H-T-B)/2+T:.0f}" fill="#333" '
                f'transform="rotate(-90 14 {(H-T-B)/2+T:.0f})">{html.escape(ylabel)}</text>')
     for s in series:
+        if s.get("no_fit"):
+            continue
         f = s["f"]
         xa, xb = min(p[0] for p in s["pts"]), max(p[0] for p in s["pts"])
         path = " ".join(f"{X(xa + i * (xb - xa) / 40):.1f},{Y(f(xa + i * (xb - xa) / 40)):.1f}"
@@ -185,6 +187,10 @@ def load_all():
         corpus = [r for g in json.load(open("results/corpus_benchpy.json"))["runs_by_size"] for r in g["runs"]]
     except FileNotFoundError:
         corpus = []
+    try:
+        thrash = [r for g in json.load(open("results/qwen38_smoke.json"))["runs_by_size"] for r in g["runs"]]
+    except FileNotFoundError:
+        thrash = []
     extras = []
     for path in sorted(glob.glob("results/*_ladder.json")):
         d = json.load(open(path))
@@ -194,6 +200,9 @@ def load_all():
         name = d["config"]["model"] + (" (MoE)" if "active" in d["config"]["model"].lower()
                                        or "qwen3-coder" in d["config"]["model"] else "")
         extras.append({"name": name, "runs": runs, "color": EXTRA_COLORS[len(extras) % len(EXTRA_COLORS)]})
+    if thrash:
+        extras.append({"name": "qwen3.8:27b — memory-thrash smoke (see README)", "runs": thrash,
+                       "color": "#6b7280", "thrash": True})
     return synth, corpus, extras
 
 
@@ -227,21 +236,32 @@ def main():
     # 1. TTFT vs prompt tokens — quadratic (mild curvature: prefill rate declines)
     s = series(synth, "prompt_eval_count", lambda r: r["ttft_ms"], "gemma4:12b (dense)", "#2563eb", "quad")
     c = series(corpus, "prompt_eval_count", lambda r: r["ttft_ms"], "corpus (bench.py)", "#d97706", "quad")
-    extra = [series(m["runs"], "prompt_eval_count", lambda r: r["ttft_ms"], m["name"], m["color"], "quad")
-             for m in extras_runs]
+    extra = []
+    for m in extras_runs:
+        if m.get("thrash"):
+            my = sum(r["ttft_ms"] for r in m["runs"]) / len(m["runs"])
+            extra.append({"name": m["name"], "color": m["color"], "no_fit": True,
+                          "f": lambda x: my,
+                          "pts": [(r["prompt_eval_count"], r["ttft_ms"]) for r in m["runs"]],
+                          "legend": f'{m["name"]} — no fit (thrash)'})
+        else:
+            extra.append(series(m["runs"], "prompt_eval_count", lambda r: r["ttft_ms"],
+                                m["name"], m["color"], "quad"))
     add(scatter("TTFT vs prompt size", "prompt tokens (measured by server)",
                 "TTFT (ms)", [s, c] + extra, note="response: 128 tokens"),
         f"<p><strong>Quadratic trendline</strong> (R² = 0.99973 vs 0.99966 for linear; log/exp lose "
         f"badly): TTFT ≈ 7.8 ms per prompt token with mild upward curvature, because the per-token "
         f"prefill cost grows slowly with context. The ~400 ms fixed-overhead floor makes small rungs "
-        f"sit above the trend. Corpus points track the synthetic line closely.</p>",
+        f"sit above the trend. Corpus points track the synthetic line closely. The two gray points "
+        f"are qwen3.8:27b smoke runs under memory thrash (19 GB wired, ~0.1 GiB free) — a "
+        f"runnability data point, not a speed comparison; see the README edge-case section.</p>",
         "plot-ttft-vs-prompt.svg")
 
     # 2. prefill rate — quadratic (the decline is real)
     s = series(synth, "prompt_eval_count", prefill_tps, "gemma4:12b (dense)", "#2563eb", "quad")
     c = series(corpus, "prompt_eval_count", prefill_tps, "corpus (bench.py)", "#d97706", "quad")
     extra = [series(m["runs"], "prompt_eval_count", prefill_tps, m["name"], m["color"], "quad")
-             for m in extras_runs]
+             for m in extras_runs if not m.get("thrash")]
     add(scatter("Prefill rate vs prompt size", "prompt tokens (measured by server)",
                 "prompt-eval tok/s", [s, c] + extra, note="same data as TTFT plot"),
         f"<p><strong>Quadratic beats linear here</strong> (R² = 0.965 vs 0.876): the prefill rate "
@@ -257,7 +277,7 @@ def main():
                model_note="slope ≈ −0.001 tok/s per token (−4 tok/s over the full range)")
     c = series(corpus, "prompt_eval_count", decode_tps, "corpus (bench.py)", "#d97706", "linear")
     extra = [series(m["runs"], "prompt_eval_count", decode_tps, m["name"], m["color"], "linear")
-             for m in extras_runs]
+             for m in extras_runs if not m.get("thrash")]
     add(scatter("Decode rate vs prompt size", "prompt tokens (measured by server)",
                 "decode tok/s (server accounting)", [s, c] + extra, note="response: 128 tokens"),
         f"<p><strong>Small linear drift, no meaningful curvature</strong> — the fitted slope is "

@@ -80,8 +80,50 @@
           "text": "Dog\nCat\nElephant\nTiger\nLion\nGiraffe\nZebra\nHorse\nCow\nSheep\nGoat\nP",
           "thinking_text": "",
           "target_tokens": 64
+        },
+        {
+          "prompt": "b527550d The archive clerk catalogued every shipment on the manifest, noting dates, weights, and final destinations before the harbor lights came on. The Then list as many distinct animals as you can, one per line, no commentary.",
+          "stream": true,
+          "ttft_ms": 4223.695624852553,
+          "ttft_visible_ms": 4223.695624852553,
+          "tokens_thinking": 0,
+          "tokens_response": 21,
+          "token_gaps_ms": [
+            7142.079625045881,
+            6359.742583008483,
+            5890.935624949634,
+            0.31937495805323124,
+            13702.49754213728,
+            0.877999933436513,
+            0.1829580869525671,
+            0.005249865353107452,
+            6330.170167144388,
+            5983.806582866237,
+            0.3273750189691782,
+            6685.02208404243,
+            0.6773751229047775,
+            0.012790784239768982,
+            0.004667090252041817,
+            7359.323125099763,
+            6240.493457997218,
+            0.3905838821083307,
+            6914.779250044376,
+            1.4992079231888056
+          ],
+          "total_time_ms": 77047.06145799719,
+          "eval_count": 32,
+          "eval_duration_s": 75.540349416,
+          "prompt_eval_count": 64,
+          "prompt_eval_cached_count": 0,
+          "prompt_eval_duration_s": 0.954110792,
+          "load_duration_s": 0.002277875,
+          "done_reason": "length",
+          "text": "Dog\nCat\nElephant\nTiger\nLion\nGiraffe\nZebra\nHorse\nCow\nSheep\nGoat\nP",
+          "thinking_text": "",
+          "target_tokens": 64
         }
       ]
     }
-  ]
+  ],
+  "note": "Both runs taken under the raised wired-limit cap (iogpu.wired_limit_mb=20480) with ~19 GB of weights wired and ~0.1-4.7 GiB free; numbers are memory-thrash dominated, not representative of the model on suitable hardware. Run 1 = first run after load; run 2 = steady state."
 }

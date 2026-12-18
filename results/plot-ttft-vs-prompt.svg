@@ -1,5 +1,5 @@
-<svg viewBox="0 0 660 506" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
-<rect width="660" height="506" fill="#fff"/>
+<svg viewBox="0 0 660 522" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
+<rect width="660" height="522" fill="#fff"/>
 <text x="330.0" y="18" text-anchor="middle" font-size="15" font-weight="600" fill="#111">TTFT vs prompt size</text>
 <line x1="-44.6" y1="46" x2="-44.6" y2="342" stroke="#eee"/>
 <text x="-44.6" y="360" text-anchor="middle" fill="#555">-1,000</text>
@@ -254,5 +254,7 @@
 <text x="344" y="482" fill="#222" font-size="11.5">qwen3:8b — quad R² 0.998 (lin 0.997)</text>
 <circle cx="84" cy="494" r="4" fill="#475569"/>
 <text x="94" y="498" fill="#222" font-size="11.5">qwen3-coder:30b (MoE) — quad R² 1.000 (lin 0.997)</text>
+<circle cx="84" cy="510" r="4" fill="#6b7280"/>
+<text x="94" y="514" fill="#222" font-size="11.5">qwen3.8:27b — memory-thrash smoke (see README) — no fit (thrash)</text>
 <text x="632" y="52" text-anchor="end" fill="#888" font-style="italic">response: 128 tokens</text>
 </svg>
