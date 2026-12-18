@@ -137,8 +137,12 @@ def main():
     synth, corpus = load_all()
     figs = []
 
-    def block(svg, caption):
+    standalone = []
+
+    def block(svg, caption, fname=None):
         figs.append(f'<figure>{svg}<figcaption>{caption}</figcaption></figure>')
+        if fname:
+            standalone.append((fname, svg))
 
     # 1. TTFT vs prompt tokens
     s = series_of(synth, "prompt_eval_count", lambda r: r["ttft_ms"], "synthetic ladder", "#2563eb")
@@ -149,7 +153,7 @@ def main():
           f"<em>{fmt(s['fit'][1])} ms per prompt token</em> (R² = {s['fit'][2]:.3f}) — the reciprocal "
           f"of the prefill rate. Small rungs sit slightly above the line: the ~400 ms fixed overhead "
           f"(RTT + template + first tick) is a bigger fraction there. Corpus points track the "
-          f"synthetic line closely.</p>")
+          f"synthetic line closely.</p>", "plot-ttft-vs-prompt.svg")
 
     # 2. prefill tok/s vs prompt tokens
     s = series_of(synth, "prompt_eval_count", prefill_tps, "synthetic ladder", "#2563eb")
@@ -159,7 +163,7 @@ def main():
           f"<p><strong>Prefill rate is nearly flat</strong> once past tiny sizes "
           f"(fit slope {fmt(s['fit'][1])} tok/s per token): fixed overheads dominate below ~150 tokens, "
           f"so tiny rungs show lower effective rates; above that the rate is stable ~130–155 tok/s "
-          f"for both synthetic filler and real code.</p>")
+          f"for both synthetic filler and real code.</p>", "plot-prefill-vs-prompt.svg")
 
     # 3. decode tok/s vs prompt tokens
     s = series_of(synth, "prompt_eval_count", decode_tps, "synthetic ladder", "#2563eb")
@@ -168,7 +172,8 @@ def main():
                   "decode tok/s (server accounting)", [s, c], note="response: 128 tokens"),
           f"<p><strong>Decode rate is independent of prompt length</strong> at this context: the fit "
           f"slope is {fmt(s['fit'][1])} tok/s per prompt token (R² = {s['fit'][2]:.3f}), i.e. no measurable "
-          f"trend across a 64→3900-token prompt range. Prompt length taxes TTFT, not throughput.</p>")
+          f"trend across a 64→3900-token prompt range. Prompt length taxes TTFT, not throughput.</p>",
+          "plot-decode-vs-prompt.svg")
 
     # 4. decode tok/s vs response tokens
     runs = []
@@ -181,7 +186,13 @@ def main():
           f"{fmt(s['fit'][1])} tok/s per response token): very short generations pay per-run "
           f"scheduling overhead over few tokens. Response length is a controlled variable elsewhere "
           f"({ '<code>num_predict</code>' } cap, <code>done=length</code>), which is why the other plots "
-          f"hold it fixed at 128.</p>")
+          f"hold it fixed at 128.</p>", "plot-decode-vs-response.svg")
+
+    # also write each figure as a standalone SVG for markdown embedding
+    for name, svg in standalone:
+        with open(f"results/{name}", "w") as f:
+            f.write(svg)
+        print(f"wrote results/{name}")
 
     now = time.strftime("%Y-%m-%d %H:%M")
     page = f"""<!DOCTYPE html>

@@ -148,17 +148,29 @@ implements, and why:
 
 ### Plots
 
-All four charts — per-run scatter points, least-squares trendlines, R² in the
-legend — are in **`results/plots.html`** (self-contained, regenerate with
-`python3 make_plots.py`):
+Per-run scatter points with least-squares trendlines (R² in the legend).
+Regenerate all figures with `python3 make_plots.py`; the annotated page is
+`results/plots.html`.
 
-- **TTFT vs prompt size** — linear ≈ 7.8 ms/token above the small-size floor
-- **Prefill tok/s vs prompt size** — flat above ~150 tokens, overhead-dominated below
-- **Decode tok/s vs prompt size** — no trend (slope ≈ 0): prompt length taxes
-  TTFT, not throughput
-- **Decode tok/s vs response size** — slight positive slope: longer generations
-  amortize per-run overhead better; everywhere else response length is held
-  fixed at 128 tokens by design
+**TTFT vs prompt size** — linear ≈ 7.8 ms/token; small rungs sit slightly above
+the line on the fixed-overhead floor:
+
+![TTFT vs prompt size: linear fit ≈ 7.8 ms per prompt token](results/plot-ttft-vs-prompt.svg)
+
+**Prefill rate vs prompt size** — nearly flat above ~150 tokens, overhead-dominated below:
+
+![Prefill rate vs prompt size: nearly flat above 150 tokens](results/plot-prefill-vs-prompt.svg)
+
+**Decode rate vs prompt size** — no trend (slope ≈ 0): prompt length taxes TTFT,
+not throughput:
+
+![Decode rate vs prompt size: no trend](results/plot-decode-vs-prompt.svg)
+
+**Decode rate vs response size** — slight positive slope: longer generations
+amortize per-run overhead better. Everywhere else response length is held fixed
+at 128 tokens by design:
+
+![Decode rate vs response size: slight positive slope](results/plot-decode-vs-response.svg)
 
 ## Gotchas the harness handles (or that you should know)
 
