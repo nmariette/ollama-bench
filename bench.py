@@ -19,6 +19,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import random
 import uuid
 from collections import Counter
 from dataclasses import asdict, dataclass
@@ -44,8 +45,18 @@ TASK = "Then list as many distinct animals as you can, one per line, no commenta
 
 API = {"generate": "/api/generate", "chat": "/api/chat"}
 
-LETTERS = "abcdefghijklmnopqrstuvwxyz"  # cache-buster ids, verified via oracle
+LETTERS = "abcdefghijklmnopqrstuvwxyz"  # cache-buster building blocks
 PAD_WORD = "a"  # pad words appended before TASK; each must be exactly one token
+
+# Cache-busters must (a) cost the same number of tokens as each other and
+# (b) actually diverge from every other request in the server's prefix cache.
+# Ollama 0.31's new engine matcher confuses some single-letter prompts (it
+# reports large prefix matches even though the token sequences differ at the
+# letter), so busters are random digit strings: Gemma splits digits one per
+# token (constant count), and verified empirically at startup that each
+# diverges (probe_busters below).
+BUSTER_DIGITS = 8
+BUSTER_BODY_WORDS = 40  # shared-body size used to verify buster divergence
 
 RETRY_ATTEMPTS = 8
 RETRY_BACKOFF_S = 3
@@ -338,6 +349,10 @@ class TokenOracle:
         self._run_seq = 0
 
     def count(self, text: str) -> int:
+        n, _ = self.count_with_cache(text)
+        return n
+
+    def count_with_cache(self, text: str) -> tuple[int, int]:
         payload = build_payload(self.cfg, text, stream=False)
         payload["think"] = False
         payload["options"]["num_predict"] = 1
@@ -354,46 +369,58 @@ class TokenOracle:
         c = meta.get("prompt_eval_count")
         if not c:
             raise RuntimeError(f"oracle probe returned no prompt_eval_count: {str(meta)[:200]}")
-        return c
+        return c, meta.get("prompt_eval_cached_count", 0)
 
-    def probe_letters(self, k: int) -> None:
-        """Verify k+1 single letters that all contribute the same token count.
-
-        The id letter must differ on every run (to defeat the server's
-        prompt-prefix cache) yet contribute a constant number of tokens (so a
-        run calibrated with one letter is exact under any other). Single
-        letters normally all cost one token; the probe verifies it and drops
-        any outliers.
+    def probe_busters(self, k: int) -> None:
+        """Verify k+1 two-letter busters that (a) all cost the same token count
+        and (b) all genuinely diverge from each other in the server's prefix
+        cache, checked against a shared body. The new Ollama engine's matcher
+        can report phantom prefix matches for some single-letter prompts (see
+        the BUSTER_SEEDS note), so divergence is verified empirically.
+        pool[0] is reserved for calibration probes, which *want* to share
+        prefixes with each other.
         """
-        counts = {L: self.count(f"{L} {TASK}") for L in LETTERS}
-        common = Counter(counts.values()).most_common(1)[0][0]
-        pool = [L for L in LETTERS if counts[L] == common]
-        if len(pool) < k + 1:  # +1: the first letter is reserved for calibration probes
-            raise RuntimeError(f"only {len(pool)}/{len(LETTERS)} letters cost the same token "
-                               f"count ({common}); need {k + 1}")
-        self.pool = pool
+        words = [FILLER.split()[i % len(FILLER.split())] for i in range(BUSTER_BODY_WORDS)]
+        shared_body = " ".join(words) + " " + TASK
 
-    def run_letter(self) -> str:
-        """Letter for the next measured run. Unique across the whole
-        invocation: two prompts that share even their first token (same letter)
-        would let the server's prefix cache hand the later one a partially
-        cached TTFT. pool[0] is reserved for calibration probes, which *want*
-        to share prefixes with each other."""
+        rng = random.Random(0xB057)  # deterministic pool per invocation
+        cands = []
+        while len(cands) < 3 * k + 8:
+            s = "".join(rng.choice("0123456789") for _ in range(BUSTER_DIGITS))
+            if s not in cands:
+                cands.append(s)
+        self.count(f"{cands[0]} {shared_body}")  # prime the cache with the shared body
+        counts = {}
+        for b in cands[1:]:
+            counts[b] = self.count_with_cache(f"{b} {shared_body}")
+        common = Counter(n for n, _ in counts.values()).most_common(1)[0][0]
+        verified = [b for b, (n, cached) in counts.items() if n == common and cached <= 5]
+        if len(verified) < k + 1:  # +1: the first buster is reserved for calibration probes
+            raise RuntimeError(f"only {len(verified)} busters verified (same count + genuine "
+                               f"divergence); need {k + 1}")
+        self.pool = verified
+
+    def run_buster(self) -> str:
+        """Buster for the next measured run. Unique across the whole
+        invocation: two prompts that share their first token would let the
+        server's prefix cache hand the later one a partially cached TTFT.
+        pool[0] is reserved for calibration probes, which *want* to share
+        prefixes with each other."""
         if not self.pool:
-            raise RuntimeError("call probe_letters() first")
+            raise RuntimeError("call probe_busters() first")
         if self._run_seq >= len(self.pool) - 1:
-            raise RuntimeError(f"ran out of unique id letters: {self._run_seq} measured runs "
+            raise RuntimeError(f"ran out of unique cache busters: {self._run_seq} measured runs "
                                f"but only {len(self.pool) - 1} verified; reduce n or sizes")
-        letter = self.pool[1 + self._run_seq]
+        buster = self.pool[1 + self._run_seq]
         self._run_seq += 1
-        return letter
+        return buster
 
 
 def calibrate_words(oracle: TokenOracle, words: list[str], target: int,
-                    cal_letter: str, state: dict) -> tuple[int, int]:
+                    cal_buster: str, state: dict) -> tuple[int, int]:
     """Find a prefix length W into `words` plus PAD_WORD padding so that
 
-        f"{cal_letter} {words[:W]} [{pads}] {TASK}"
+        f"{cal_buster} {words[:W]} [{pads}] {TASK}"
 
     measures exactly `target` tokens (± 1; the probes verify and correct).
 
@@ -407,7 +434,7 @@ def calibrate_words(oracle: TokenOracle, words: list[str], target: int,
         slice_txt = " ".join(words[:w])
         if pads:
             slice_txt += " " + " ".join([PAD_WORD] * pads)
-        return f"{cal_letter} {slice_txt} {TASK}"
+        return f"{cal_buster} {slice_txt} {TASK}"
 
     rho = state.get("tokens_per_word", 1.25)
     w = state.get("w")
@@ -484,8 +511,8 @@ def run_calibrated(oracle: TokenOracle, cfg: Config, body_words: list[str],
     """One measured run of a calibrated prompt. Every measured run gets a
     unique id letter (vary) so no two runs — across rungs included — share
     their first token; fixed pins one letter for prompt-cache studies."""
-    letter = oracle.pool[1] if cfg.prompt_cache == "fixed" else oracle.run_letter()
-    prompt = build_calibrated_prompt(body_words, w, pads, letter)
+    buster = oracle.pool[1] if cfg.prompt_cache == "fixed" else oracle.run_buster()
+    prompt = build_calibrated_prompt(body_words, w, pads, buster)
     r = timed_request(cfg, prompt)
     r.target_tokens = target
     return r
@@ -582,7 +609,7 @@ def main(argv=None):
     oracle = TokenOracle(cfg)
     total_measured = (cfg.n * len(sizes)) if sizes else 0
     if total_measured:
-        oracle.probe_letters(total_measured)  # 1 cal letter + one unique letter per run
+        oracle.probe_busters(total_measured)  # 1 cal buster + one unique buster per run
 
     for i in range(cfg.warmup):
         run_one(cfg, cfg.prompt, f"w{i}")
