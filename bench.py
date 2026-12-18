@@ -78,7 +78,10 @@ PAD_WORD = "a"  # pad words appended before TASK; each must be exactly one token
 # (digits cost exactly one token each, so B0 is constant at 8),
 # and for each measured run compensate with pads: pads_run = pads0 + B0 -
 # B_u where B_u is the run buster's count, premeasured with a tiny probe.
-CAL_BUSTER = "00000000"  # all digits: 8 tokens, shares prefixes with probes
+# All-digit calibration buster: digits cost ~1 token each in every tokenizer
+# seen so far, and it must cost MORE than any run buster (mixed hex up to ~10)
+# so pad compensation never goes negative. Shares prefixes with probes.
+CAL_BUSTER = "0000000000000000"
 
 RETRY_ATTEMPTS = 8
 RETRY_BACKOFF_S = 3
@@ -637,7 +640,13 @@ def main(argv=None):
         state = {}
         groups = []
         for s in sizes:
-            w, pads = calibrate_words(oracle, words, s, CAL_BUSTER, state)
+            try:
+                w, pads = calibrate_words(oracle, words, s, CAL_BUSTER, state)
+            except RuntimeError as e:
+                if "unreachable" in str(e):
+                    print(f"skipping size {s}: {e}", file=sys.stderr)
+                    continue
+                raise
             print(f"calibrated size {s}: {w} words + {pads} pads "
                   f"({len(words) - w} words unused; {oracle.probes} probes so far)", file=sys.stderr)
             runs = []

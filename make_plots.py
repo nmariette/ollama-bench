@@ -154,24 +154,30 @@ def scatter(title, xlabel, ylabel, series, note=""):
     return "\n".join(svg)
 
 
+# extra model series: any ladder file that is not the gemma4 baseline
+EXTRA_COLORS = ["#059669", "#7c3aed", "#db2777", "#0891b2", "#ca8a04", "#dc2626", "#475569"]
+
+
 def load_all():
     synth = [r for g in json.load(open("results/baseline.json"))["runs_by_size"] for r in g["runs"]]
     try:
         corpus = [r for g in json.load(open("results/corpus_benchpy.json"))["runs_by_size"] for r in g["runs"]]
     except FileNotFoundError:
         corpus = []
-    try:
-        moe = [r for g in json.load(open("results/qwen3coder30b_ladder.json"))["runs_by_size"] for r in g["runs"]]
-    except FileNotFoundError:
-        moe = []
-    return synth, corpus, moe
-
-
-QWEN_COLOR = "#059669"
+    extras = []
+    for path in sorted(glob.glob("results/*_ladder.json")):
+        d = json.load(open(path))
+        if "corpus" in path:
+            continue
+        runs = [r for g in d["runs_by_size"] for r in g["runs"]]
+        name = d["config"]["model"] + (" (MoE)" if "active" in d["config"]["model"].lower()
+                                       or "qwen3-coder" in d["config"]["model"] else "")
+        extras.append({"name": name, "runs": runs, "color": EXTRA_COLORS[len(extras) % len(EXTRA_COLORS)]})
+    return synth, corpus, extras
 
 
 def main():
-    synth, corpus, moe = load_all()
+    synth, corpus, extras_runs = load_all()
     figs, standalone = [], []
 
     def add(svg, caption, fname=None):
@@ -197,8 +203,8 @@ def main():
     # 1. TTFT vs prompt tokens — quadratic (mild curvature: prefill rate declines)
     s = series(synth, "prompt_eval_count", lambda r: r["ttft_ms"], "gemma4:12b (dense)", "#2563eb", "quad")
     c = series(corpus, "prompt_eval_count", lambda r: r["ttft_ms"], "corpus (bench.py)", "#d97706", "quad")
-    extra = [series(moe, "prompt_eval_count", lambda r: r["ttft_ms"],
-                    "qwen3-coder:30b (3.3B-active MoE)", QWEN_COLOR, "quad")] if moe else []
+    extra = [series(m["runs"], "prompt_eval_count", lambda r: r["ttft_ms"], m["name"], m["color"], "quad")
+             for m in extras_runs]
     add(scatter("TTFT vs prompt size", "prompt tokens (measured by server)",
                 "TTFT (ms)", [s, c] + extra, note="response: 128 tokens"),
         f"<p><strong>Quadratic trendline</strong> (R² = 0.99973 vs 0.99966 for linear; log/exp lose "
@@ -210,8 +216,8 @@ def main():
     # 2. prefill rate — quadratic (the decline is real)
     s = series(synth, "prompt_eval_count", prefill_tps, "gemma4:12b (dense)", "#2563eb", "quad")
     c = series(corpus, "prompt_eval_count", prefill_tps, "corpus (bench.py)", "#d97706", "quad")
-    extra = [series(moe, "prompt_eval_count", prefill_tps,
-                    "qwen3-coder:30b (3.3B-active MoE)", QWEN_COLOR, "quad")] if moe else []
+    extra = [series(m["runs"], "prompt_eval_count", prefill_tps, m["name"], m["color"], "quad")
+             for m in extras_runs]
     add(scatter("Prefill rate vs prompt size", "prompt tokens (measured by server)",
                 "prompt-eval tok/s", [s, c] + extra, note="same data as TTFT plot"),
         f"<p><strong>Quadratic beats linear here</strong> (R² = 0.965 vs 0.876): the prefill rate "
@@ -226,8 +232,8 @@ def main():
     s = series(synth, "prompt_eval_count", decode_tps, "gemma4:12b (dense)", "#2563eb", "linear",
                model_note="slope ≈ −0.001 tok/s per token (−4 tok/s over the full range)")
     c = series(corpus, "prompt_eval_count", decode_tps, "corpus (bench.py)", "#d97706", "linear")
-    extra = [series(moe, "prompt_eval_count", decode_tps,
-                    "qwen3-coder:30b (3.3B-active MoE)", QWEN_COLOR, "linear")] if moe else []
+    extra = [series(m["runs"], "prompt_eval_count", decode_tps, m["name"], m["color"], "linear")
+             for m in extras_runs]
     add(scatter("Decode rate vs prompt size", "prompt tokens (measured by server)",
                 "decode tok/s (server accounting)", [s, c] + extra, note="response: 128 tokens"),
         f"<p><strong>Small linear drift, no meaningful curvature</strong> — the fitted slope is "
