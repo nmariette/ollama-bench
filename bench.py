@@ -20,27 +20,35 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from collections import Counter
 from dataclasses import asdict, dataclass
 
 DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_MODEL = "gemma4:12b"
 DEFAULT_PROMPT = "Summarize the water cycle in three sentences."
-DEFAULT_SIZES = "8,32,128,512,1024,2048,3072,3900"
+DEFAULT_SIZES = "64,128,256,512,1024,2048,3072,3900"
 
 # Ladder filler: natural, varied-vocabulary sentences (better spread across the
-# tokenizer than lorem ipsum or a single repeated word).
+# tokenizer than lorem ipsum or a single repeated word). Calibrated per rung
+# against the server's own tokenizer, so ladder prompts hit their target token
+# count exactly (see TokenOracle).
 FILLER = (
     "The archive clerk catalogued every shipment on the manifest, noting dates, "
-    "weights, and final destinations before the harbor lights came on. "
+    "weights, and final destinations before the harbor lights came on."
 )
-# Fixed task appended at the end of every ladder prompt, so the generation task
-# is identical at every prompt size. A listing task reliably fills the
-# --num-predict cap (done=length) so the decode rate is measured over a
-# consistent number of tokens; keep --num-predict meaningful.
+# Fixed task appended at the end of every ladder/corpus prompt, so the
+# generation task is identical at every prompt size. A listing task reliably
+# fills the --num-predict cap (done=length) so the decode rate is measured over
+# a consistent number of tokens; keep --num-predict meaningful.
 TASK = "Then list as many distinct animals as you can, one per line, no commentary."
-APPROX_TOKENS_PER_WORD = 1.33  # English rule of thumb; measured counts reported
 
 API = {"generate": "/api/generate", "chat": "/api/chat"}
+
+LETTERS = "abcdefghijklmnopqrstuvwxyz"  # cache-buster ids, verified via oracle
+PAD_WORD = "a"  # pad words appended before TASK; each must be exactly one token
+
+RETRY_ATTEMPTS = 8
+RETRY_BACKOFF_S = 3
 
 
 @dataclass
@@ -56,6 +64,7 @@ class Config:
     think: bool = False
     num_ctx: int | None = None
     sizes: str | None = None
+    corpus: str | None = None
     json_out: str | None = None
     no_stream: bool = False
     prompt_cache: str = "vary"  # vary | fixed
@@ -133,7 +142,10 @@ def parse_args(argv=None):
     p.add_argument("--num-ctx", type=int, default=None,
                    help="Override the server context window (default: server's own)")
     p.add_argument("--sizes", default=None,
-                   help=f"Prompt-length ladder in approximate tokens, comma-separated (default: {DEFAULT_SIZES})")
+                   help=f"Prompt-length ladder in exact tokens, comma-separated (default: {DEFAULT_SIZES})")
+    p.add_argument("--corpus", default=None, metavar="FILE",
+                   help="Build prompts from this text file instead of the synthetic filler "
+                        "(still exact-token calibrated; use with --sizes)")
     p.add_argument("--json-out", default=None, help="Write raw per-run results to this JSON file")
     p.add_argument("--no-stream", action="store_true", help="Benchmark a non-streaming request instead")
     p.add_argument("--prompt-cache", choices=("vary", "fixed"), default="vary",
@@ -286,28 +298,194 @@ def parse_sizes(spec: str | None) -> list[int] | None:
         if s <= 0:
             raise ValueError(f"size {s!r} must be a positive integer")
         sizes.append(s)
-    return sizes
+    return sorted(sizes)
 
 
-def build_ladder_prompt(target_tokens: int) -> str:
-    """Approximate-token filler + fixed short task. Approximate because the
-    true count depends on the model's tokenizer; measured prompt_eval_count
-    is reported per run."""
-    task_tokens = int(len(TASK.split()) * APPROX_TOKENS_PER_WORD) + 2
-    words_needed = int(max(0, target_tokens - task_tokens) / APPROX_TOKENS_PER_WORD)
-    filler_words = (FILLER.split() * (words_needed // len(FILLER.split()) + 2))[:words_needed]
-    filler = " ".join(filler_words)
-    return f"{filler} {TASK}".strip() if filler else TASK
+def _urlopen_with_retry(req, what="request"):
+    """POST with retries: background clients sharing the server cause transient
+    5xx/refusals; back off and slip through the gaps instead of failing."""
+    last_err = None
+    for attempt in range(RETRY_ATTEMPTS):
+        try:
+            return urllib.request.urlopen(req, timeout=None)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")[:200]
+            if e.code < 500:
+                raise RuntimeError(f"{what} returned HTTP {e.code}: {body}") from e
+            last_err = f"HTTP {e.code}: {body}"
+        except OSError as e:
+            last_err = str(e)
+        print(f"[bench] {what} failed ({last_err}); retrying in {RETRY_BACKOFF_S}s "
+              f"({attempt + 1}/{RETRY_ATTEMPTS})", file=sys.stderr)
+        time.sleep(RETRY_BACKOFF_S)
+    raise RuntimeError(f"{what} failed after {RETRY_ATTEMPTS} attempts: {last_err}")
 
 
-def run_one(cfg: Config, prompt: str, i: int) -> RunResult:
-    """One measured run; injects a unique prefix unless prompt-cache=fixed."""
+class TokenOracle:
+    """Uses the Ollama server itself as the tokenizer oracle.
+
+    A probe request (non-streaming, num_predict=1, think off) returns
+    prompt_eval_count for arbitrary text: exact token counts under the very
+    template and serving stack the benchmark runs against. Probes share
+    prompt-prefix cache with each other, so calibrating a run of N tokens
+    costs roughly one prefill of N tokens, not N prefills.
+    """
+
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.pool: list[str] = []
+        self.probes = 0
+        self._run_seq = 0
+
+    def count(self, text: str) -> int:
+        payload = build_payload(self.cfg, text, stream=False)
+        payload["think"] = False
+        payload["options"]["num_predict"] = 1
+        req = urllib.request.Request(
+            self.cfg.host + API[self.cfg.endpoint],
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        resp = _urlopen_with_retry(req, what="oracle probe")
+        self.probes += 1
+        with resp:
+            meta = json.loads(resp.read())
+        c = meta.get("prompt_eval_count")
+        if not c:
+            raise RuntimeError(f"oracle probe returned no prompt_eval_count: {str(meta)[:200]}")
+        return c
+
+    def probe_letters(self, k: int) -> None:
+        """Verify k+1 single letters that all contribute the same token count.
+
+        The id letter must differ on every run (to defeat the server's
+        prompt-prefix cache) yet contribute a constant number of tokens (so a
+        run calibrated with one letter is exact under any other). Single
+        letters normally all cost one token; the probe verifies it and drops
+        any outliers.
+        """
+        counts = {L: self.count(f"{L} {TASK}") for L in LETTERS}
+        common = Counter(counts.values()).most_common(1)[0][0]
+        pool = [L for L in LETTERS if counts[L] == common]
+        if len(pool) < k + 1:  # +1: the first letter is reserved for calibration probes
+            raise RuntimeError(f"only {len(pool)}/{len(LETTERS)} letters cost the same token "
+                               f"count ({common}); need {k + 1}")
+        self.pool = pool
+
+    def run_letter(self) -> str:
+        """Letter for the next measured run. Unique across the whole
+        invocation: two prompts that share even their first token (same letter)
+        would let the server's prefix cache hand the later one a partially
+        cached TTFT. pool[0] is reserved for calibration probes, which *want*
+        to share prefixes with each other."""
+        if not self.pool:
+            raise RuntimeError("call probe_letters() first")
+        if self._run_seq >= len(self.pool) - 1:
+            raise RuntimeError(f"ran out of unique id letters: {self._run_seq} measured runs "
+                               f"but only {len(self.pool) - 1} verified; reduce n or sizes")
+        letter = self.pool[1 + self._run_seq]
+        self._run_seq += 1
+        return letter
+
+
+def calibrate_words(oracle: TokenOracle, words: list[str], target: int,
+                    cal_letter: str, state: dict) -> tuple[int, int]:
+    """Find a prefix length W into `words` plus PAD_WORD padding so that
+
+        f"{cal_letter} {words[:W]} [{pads}] {TASK}"
+
+    measures exactly `target` tokens (± 1; the probes verify and correct).
+
+    `state` carries (W, count, tokens_per_word) across rungs: rungs are
+    calibrated in ascending order and share the probe prefix cache, so each
+    rung costs roughly one prefill of its own size.
+
+    Returns (W, pads).
+    """
+    def mk(w: int, pads: int = 0) -> str:
+        slice_txt = " ".join(words[:w])
+        if pads:
+            slice_txt += " " + " ".join([PAD_WORD] * pads)
+        return f"{cal_letter} {slice_txt} {TASK}"
+
+    rho = state.get("tokens_per_word", 1.25)
+    w = state.get("w")
+    if w is None:
+        w = max(1, min(len(words), int(target / rho)))
+        c = oracle.count(mk(w))
+    else:
+        c = oracle.count(mk(w))
+
+    # Coarse phase: extrapolate with tokens/word, correct at word granularity.
+    for _ in range(12):
+        e = target - c
+        if abs(e) < max(2, rho):
+            break
+        dw = max(1, int(abs(e) / rho))
+        w2 = min(len(words), w + dw) if e > 0 else max(0, w - dw)
+        if w2 == w:
+            break
+        prev_c, prev_w = c, w
+        w = w2
+        c = oracle.count(mk(w))
+        moved = abs(w - prev_w)
+        if moved > 0:
+            rho = max(0.8, min(2.0, abs(c - prev_c) / moved))
+    state["w"], state["tokens_per_word"] = w, rho
+
+    if w == len(words) and target - c > max(4, 0.02 * target):
+        raise RuntimeError(f"corpus too small for target {target}: all {len(words)} words "
+                           f"measure only {c} tokens")
+
+    if c > target:
+        raise RuntimeError(f"calibration: cannot shrink below {c} tokens "
+                           f"(target {target}) — corpus/filler too dense?")
+
+    # Fine phase: one-token pads to land exactly, then a verifying probe.
+    pads = target - c
+    if pads:
+        c = oracle.count(mk(w, pads))
+        pads += target - c
+        if pads < 0:
+            raise RuntimeError("calibration: pad drift negative; unexpected tokenizer merge")
+        c = oracle.count(mk(w, pads))
+    if c != target:
+        raise RuntimeError(f"calibration failed: measured {c} tokens, wanted {target}")
+    return w, pads
+
+
+def ladder_words(max_target: int) -> list[str]:
+    """Enough repeated filler words to cover the largest rung (every word is at
+    least one token, so one word per token is a safe upper bound)."""
+    fw = FILLER.split()
+    return fw * (max_target // len(fw) + 4)
+
+
+def build_calibrated_prompt(body_words: list[str], w: int, pads: int, letter: str) -> str:
+    slice_txt = " ".join(body_words[:w])
+    if pads:
+        slice_txt += " " + " ".join([PAD_WORD] * pads)
+    return f"{letter} {slice_txt} {TASK}"
+
+
+def run_one(cfg: Config, prompt: str, i) -> RunResult:
+    """One measured single-prompt run; uuid prefix unless prompt-cache=fixed."""
     if cfg.prompt_cache == "vary":
-        # Random id *first* => the very first token differs every run, so the
-        # server's prompt-prefix (KV) cache never hits and each run pays the
-        # real prompt-eval cost. (fixed: runs 2+ hit the cache.)
         prompt = f"{uuid.uuid4().hex[:8]} [bench r{i}] {prompt}"
     return timed_request(cfg, prompt)
+
+
+def run_calibrated(oracle: TokenOracle, cfg: Config, body_words: list[str],
+                   w: int, pads: int, target: int, i: int) -> RunResult:
+    """One measured run of a calibrated prompt. Every measured run gets a
+    unique id letter (vary) so no two runs — across rungs included — share
+    their first token; fixed pins one letter for prompt-cache studies."""
+    letter = oracle.pool[1] if cfg.prompt_cache == "fixed" else oracle.run_letter()
+    prompt = build_calibrated_prompt(body_words, w, pads, letter)
+    r = timed_request(cfg, prompt)
+    r.target_tokens = target
+    return r
 
 
 def trace_line(r: RunResult, label: str) -> str:
@@ -321,6 +499,7 @@ def trace_line(r: RunResult, label: str) -> str:
         f"e2e {r.client_e2e_tps:.1f}" if r.client_e2e_tps else "",
         f"p-eval {r.prompt_eval_duration_s * 1000:.0f}ms" if r.prompt_eval_duration_s else "",
         f"cache {r.prompt_eval_cached_count}" if r.prompt_eval_cached_count else "",  # template header only
+        f"Δ{r.prompt_eval_count - r.target_tokens:+d}" if r.target_tokens is not None else "",
         f"done={r.done_reason}",
     ]
     return " | ".join(p for p in parts if p)
@@ -358,6 +537,10 @@ def summarize(runs, target_tokens=None):
         "p95_gap_ms": percentile(gaps, 95) if gaps else None,
         "median_prompt_eval_ms": percentile(pevals, 50) if pevals else None,
         "median_prompt_tokens": percentile(ptoks, 50) if ptoks else None,
+        "max_target_dev_tokens": (
+            max(abs(r.prompt_eval_count - r.target_tokens) for r in runs)
+            if all(r.target_tokens is not None for r in runs) else None
+        ),
         "total_wall_s": sum(r.total_time_ms for r in runs) / 1000,
     }
 
@@ -390,6 +573,13 @@ def print_summary_table(summaries):
 def main(argv=None):
     cfg = parse_args(argv)
     sizes = parse_sizes(cfg.sizes)
+    if cfg.corpus and sizes is None:
+        sizes = parse_sizes(DEFAULT_SIZES)  # corpus implies the default ladder
+
+    oracle = TokenOracle(cfg)
+    total_measured = (cfg.n * len(sizes)) if sizes else 0
+    if total_measured:
+        oracle.probe_letters(total_measured)  # 1 cal letter + one unique letter per run
 
     for i in range(cfg.warmup):
         run_one(cfg, cfg.prompt, f"w{i}")
@@ -401,16 +591,27 @@ def main(argv=None):
                 print(f"WARNING: size {s} + {cfg.num_predict} output tokens will not fit the "
                       f"{effective_ctx}-token context; the server will silently truncate the prompt. "
                       f"Pass --num-ctx to raise it.", file=sys.stderr)
+        if cfg.corpus:
+            with open(cfg.corpus) as f:
+                words = f.read().split()
+            source = f"corpus {cfg.corpus}"
+            print(f"corpus: {len(words)} words from {cfg.corpus}", file=sys.stderr)
+        else:
+            words = ladder_words(max(sizes))
+            source = "synthetic filler"
+        state = {}
         groups = []
         for s in sizes:
-            prompt = build_ladder_prompt(s)
+            w, pads = calibrate_words(oracle, words, s, oracle.pool[0], state)
+            print(f"calibrated size {s}: {w} words + {pads} pads "
+                  f"({len(words) - w} words unused; {oracle.probes} probes so far)", file=sys.stderr)
             runs = []
             for i in range(cfg.n):
-                r = run_one(cfg, prompt, i)
+                r = run_calibrated(oracle, cfg, words, w, pads, s, i)
                 runs.append(r)
-                print(trace_line(r, f"size {s:>5} run {i}"))
+                print(trace_line(r, f"size {s:>5} run {i} [{source}]"))
                 if cfg.verbose:
-                    print(f"    text: {r.text.replace(chr(10), ' ')[:120]!r}")
+                    print(f"    text: ...{r.text.replace(chr(10), ' ')[-120:]!r}")
             groups.append({"target_tokens": s, "runs": runs})
         summaries = [summarize(g["runs"], g["target_tokens"]) for g in groups]
         print_summary_table(summaries)
