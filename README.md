@@ -220,6 +220,30 @@ single-stream chat workload is the ANE's losing case. Apple's own research PR on
 the llama.cpp repo concluded: "on mac, ANE is slower than Metal; on iPhone, ANE
 can speed up prefill while reducing power usage."
 
+### Raising the working-set cap temporarily
+
+The budget that refused the 27B model comes from Metal's
+`recommendedMaxWorkingSetSize` — ~66–75% of physical RAM (here: 15.5 GiB usable of
+24 GB after Ollama's 512 MiB reserve; that's the "only 15.5 GiB" in the load
+error). It is *recommended*, not hard-wired, and macOS exposes a runtime tunable
+for exactly it (macOS 14+; key was `debug.iogpu.wired_limit` on Ventura):
+
+```bash
+sudo sysctl iogpu.wired_limit_mb=20480   # MiB; raises the cap to ~20 GiB
+sysctl iogpu.wired_limit_mb              # verify (0 = system default heuristic)
+sudo sysctl iogpu.wired_limit_mb=0       # revert immediately (also reset by reboot)
+```
+
+Raising it *does* raise the value Ollama reads (its budget = that minus its 512 MiB
+reserve), so the 18.1 GiB qwen3.8:27b passes the load check on this 24 GB machine
+at 20480 — reload the model afterward (`ollama stop qwen3.8:27b`; next load
+re-queries the device). The setting is **not persistent**: it resets at reboot.
+Safety notes: stay at ≤ 21504 on a 24 GB machine (22000+ has produced GPU-driver
+panics with large models); leave ~4 GiB for macOS; while raised, the machine has
+less headroom against memory pressure — expect sluggishness during a benchmark.
+Free-RAM still matters at load: the scheduler bounds by *available* memory too,
+so keep big apps closed while the cap is raised.
+
 ### More optimized builds / forks — what would actually move the numbers
 
 Already present in this build (no fork needed):
