@@ -1,0 +1,86 @@
+{
+  "config": {
+    "host": "http://localhost:11434",
+    "model": "qwen3-coder:30b",
+    "prompt": "Summarize the water cycle in three sentences.",
+    "endpoint": "generate",
+    "n": 1,
+    "warmup": 1,
+    "temperature": 0.0,
+    "num_predict": 32,
+    "think": false,
+    "num_ctx": null,
+    "sizes": "64",
+    "corpus": null,
+    "json_out": "results/qwencoder_smoke.json",
+    "no_stream": false,
+    "prompt_cache": "vary",
+    "think_supported": false,
+    "verbose": false
+  },
+  "summary": [
+    {
+      "target_tokens": 64,
+      "n": 1,
+      "median_ttft_ms": 262.5599158927798,
+      "p95_ttft_ms": 262.5599158927798,
+      "median_server_tps": 34.99933829376038,
+      "median_steady_tps": 33.85054290848182,
+      "median_e2e_tps": 27.051189952900554,
+      "median_prefill_tps": 246.5359778677565,
+      "mean_gap_ms": 48.19949126900419,
+      "p95_gap_ms": 63.61287506297231,
+      "median_prompt_eval_ms": 259.596999,
+      "median_prompt_tokens": 64,
+      "max_target_dev_tokens": 0,
+      "total_wall_s": 1.1829424160532653
+    }
+  ],
+  "runs_by_size": [
+    {
+      "target_tokens": 64,
+      "runs": [
+        {
+          "prompt": "f810b075 The archive clerk catalogued every shipment on the manifest, noting dates, weights, and final destinations before the harbor lights came on. The archive clerk catalogued Then list as many distinct animals as you can, one per line, no commentary.",
+          "stream": true,
+          "ttft_ms": 262.5599158927798,
+          "ttft_visible_ms": 262.5599158927798,
+          "tokens_thinking": 0,
+          "tokens_response": 20,
+          "token_gaps_ms": [
+            60.16741716302931,
+            54.83804200775921,
+            54.080375004559755,
+            58.70683281682432,
+            29.682792024686933,
+            56.01254105567932,
+            58.03504213690758,
+            30.691291904076934,
+            57.678707875311375,
+            57.97400022856891,
+            29.390832874923944,
+            60.32879208214581,
+            29.986832989379764,
+            30.212291982024908,
+            67.03387503512204,
+            26.76187502220273,
+            31.30237478762865,
+            63.61287506297231,
+            59.29354205727577
+          ],
+          "total_time_ms": 1182.9424160532653,
+          "eval_count": 32,
+          "eval_duration_s": 0.914303,
+          "prompt_eval_count": 64,
+          "prompt_eval_cached_count": 11,
+          "prompt_eval_duration_s": 0.259596999,
+          "load_duration_s": 0.00038,
+          "done_reason": "length",
+          "text": "ant\nbear\ncat\ndog\nelephant\nfish\ngoat\nhorse\niguana\njaguar\nkangaroo\nlion\nmonkey",
+          "thinking_text": "",
+          "target_tokens": 64
+        }
+      ]
+    }
+  ]
+}

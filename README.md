@@ -366,6 +366,40 @@ Same run against **real code text** (`--corpus bench.py` — this repo's own sou
 Real code prefills within ~2% of the synthetic filler at the same token count —
 the synthetic ladder is a fair proxy for TTFT on this tokenizer.
 
+### Second model: qwen3-coder:30b (MoE) — same ladder, same methodology
+
+`qwen3-coder:30b` (30.5B total / **3.3B active** per token, 18 GB nvfp4, MoE)
+benchmarked identically (8 rungs × n=3, exact calibration, think handling via the
+`/api/show` preflight — this model exposes no thinking capability, so no `think`
+field is sent). Memory caveat: all 30B params stay resident (18 GB), so it only
+fits under the raised cap — measured while the machine held **~0.2 GiB free**,
+i.e. under worse memory pressure than the dense baseline, and still faster
+everywhere:
+
+| target tok | TTFT med (ms) | vs dense baseline | tok/s steady | p-eval tok/s |
+|---:|---:|---:|---:|---:|
+| 64 | 267 | 1.9× faster | 39.4 | 243 |
+| 128 | 394 | 2.5× faster | 39.1 | 329 |
+| 256 | 660 | 2.8× faster | 38.3 | 393 |
+| 512 | 1,173 | 3.1× faster | 37.6 | 439 |
+| 1024 | 2,527 | 3.0× faster | 37.0 | 406 |
+| 2048 | 5,303 | 3.0× faster | 35.3 | 387 |
+| 3072 | 8,321 | 2.9× faster | 32.8 | 370 |
+| 3900 | 11,039 | 2.7× faster | 32.1 | 354 |
+
+- **The active-parameter story, measured**: per-token weight streaming is ~3.3B
+  params, not 30B, so decode runs 32–40 tok/s (dense gemma4: 18–25) and TTFT
+  lands 2.7–3.1× lower at every rung — with identical memory residency cost
+  (18 GB vs 7.7 GB weights; both must stay wired, only raised caps admit the MoE).
+- **Prefill rate is non-monotonic for the MoE** — it *rises* from 243 to 439
+  tok/s up to ~512 tokens (routing overhead amortizes over bigger batches)
+  before the usual context-size decline to ~354. Dense models only decline.
+- TTFT still scales ~linearly at ≈ **2.9 ms per prompt token** — the MoE
+  bandwidth saving applies to prompt processing too.
+- The plots now include the qwen3-coder series (`python3 make_plots.py`).
+
+Raw data: `results/qwen3coder30b_ladder.json` (per-run).
+
 ### Second model at the edge: qwen3.8:27b (raised cap)
 
 After `sudo sysctl iogpu.wired_limit_mb=20480` (cap → 20 GiB, server restarted to
@@ -404,4 +438,5 @@ Raw data: `results/qwen38_smoke.json` (per-run).
   first-token latency** — a 1K-token prompt costs ~7.5 s before the first token at
   the default context, while each extra output token costs ~45 ms.
 
-Raw data: `results/baseline.json` and `results/corpus_benchpy.json` (per-run).
+Raw data: `results/baseline.json`, `results/qwen3coder30b_ladder.json`,
+`results/corpus_benchpy.json`, and `results/qwen38_smoke.json` (per-run).

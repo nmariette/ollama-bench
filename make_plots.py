@@ -160,11 +160,18 @@ def load_all():
         corpus = [r for g in json.load(open("results/corpus_benchpy.json"))["runs_by_size"] for r in g["runs"]]
     except FileNotFoundError:
         corpus = []
-    return synth, corpus
+    try:
+        moe = [r for g in json.load(open("results/qwen3coder30b_ladder.json"))["runs_by_size"] for r in g["runs"]]
+    except FileNotFoundError:
+        moe = []
+    return synth, corpus, moe
+
+
+QWEN_COLOR = "#059669"
 
 
 def main():
-    synth, corpus = load_all()
+    synth, corpus, moe = load_all()
     figs, standalone = [], []
 
     def add(svg, caption, fname=None):
@@ -188,10 +195,12 @@ def main():
         return {"name": name, "color": color, "pts": pts, "f": f, "label": label}
 
     # 1. TTFT vs prompt tokens — quadratic (mild curvature: prefill rate declines)
-    s = series(synth, "prompt_eval_count", lambda r: r["ttft_ms"], "synthetic ladder", "#2563eb", "quad")
+    s = series(synth, "prompt_eval_count", lambda r: r["ttft_ms"], "gemma4:12b (dense)", "#2563eb", "quad")
     c = series(corpus, "prompt_eval_count", lambda r: r["ttft_ms"], "corpus (bench.py)", "#d97706", "quad")
+    extra = [series(moe, "prompt_eval_count", lambda r: r["ttft_ms"],
+                    "qwen3-coder:30b (3.3B-active MoE)", QWEN_COLOR, "quad")] if moe else []
     add(scatter("TTFT vs prompt size", "prompt tokens (measured by server)",
-                "TTFT (ms)", [s, c], note="response: 128 tokens"),
+                "TTFT (ms)", [s, c] + extra, note="response: 128 tokens"),
         f"<p><strong>Quadratic trendline</strong> (R² = 0.99973 vs 0.99966 for linear; log/exp lose "
         f"badly): TTFT ≈ 7.8 ms per prompt token with mild upward curvature, because the per-token "
         f"prefill cost grows slowly with context. The ~400 ms fixed-overhead floor makes small rungs "
@@ -199,10 +208,12 @@ def main():
         "plot-ttft-vs-prompt.svg")
 
     # 2. prefill rate — quadratic (the decline is real)
-    s = series(synth, "prompt_eval_count", prefill_tps, "synthetic ladder", "#2563eb", "quad")
+    s = series(synth, "prompt_eval_count", prefill_tps, "gemma4:12b (dense)", "#2563eb", "quad")
     c = series(corpus, "prompt_eval_count", prefill_tps, "corpus (bench.py)", "#d97706", "quad")
+    extra = [series(moe, "prompt_eval_count", prefill_tps,
+                    "qwen3-coder:30b (3.3B-active MoE)", QWEN_COLOR, "quad")] if moe else []
     add(scatter("Prefill rate vs prompt size", "prompt tokens (measured by server)",
-                "prompt-eval tok/s", [s, c], note="same data as TTFT plot"),
+                "prompt-eval tok/s", [s, c] + extra, note="same data as TTFT plot"),
         f"<p><strong>Quadratic beats linear here</strong> (R² = 0.965 vs 0.876): the prefill rate "
         f"declines from ~157 to ~131 tok/s as the context grows — per-token prefill cost is not "
         f"quite constant (KV-cache/attention costs grow with sequence length). Log, exponential, and "
@@ -212,11 +223,13 @@ def main():
         "plot-prefill-vs-prompt.svg")
 
     # 3. decode vs prompt — linear, essentially flat
-    s = series(synth, "prompt_eval_count", decode_tps, "synthetic ladder", "#2563eb", "linear",
+    s = series(synth, "prompt_eval_count", decode_tps, "gemma4:12b (dense)", "#2563eb", "linear",
                model_note="slope ≈ −0.001 tok/s per token (−4 tok/s over the full range)")
     c = series(corpus, "prompt_eval_count", decode_tps, "corpus (bench.py)", "#d97706", "linear")
+    extra = [series(moe, "prompt_eval_count", decode_tps,
+                    "qwen3-coder:30b (3.3B-active MoE)", QWEN_COLOR, "linear")] if moe else []
     add(scatter("Decode rate vs prompt size", "prompt tokens (measured by server)",
-                "decode tok/s (server accounting)", [s, c], note="response: 128 tokens"),
+                "decode tok/s (server accounting)", [s, c] + extra, note="response: 128 tokens"),
         f"<p><strong>Small linear drift, no meaningful curvature</strong> — the fitted slope is "
         f"−0.001 tok/s per prompt token (≈ −4 tok/s across the whole 64→3900 range), consistent with "
         f"slightly costlier attention over longer KV. Higher-order models score similar R² (0.49–0.66) "
