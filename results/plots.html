@@ -14,9 +14,9 @@ code { background: #f4f4f5; padding: 0.1em 0.3em; }
 (24 runs), <code>results/corpus_benchpy.json</code> (9 runs), and
 <code>results/decode_vs_resp_*.json</code> (12 runs). Model <code>gemma4:12b</code>,
 Apple M4, think off, temperature 0. Regenerate with <code>python3 make_plots.py</code>.
-Generated 2026-12-18 15:33.</p>
-<figure><svg viewBox="0 0 660 400" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
-<rect width="660" height="400" fill="#fff"/>
+Generated 2026-12-18 15:36.</p>
+<figure><svg viewBox="0 0 660 506" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
+<rect width="660" height="506" fill="#fff"/>
 <text x="330.0" y="18" text-anchor="middle" font-size="15" font-weight="600" fill="#111">TTFT vs prompt size</text>
 <line x1="-44.6" y1="46" x2="-44.6" y2="342" stroke="#eee"/>
 <text x="-44.6" y="360" text-anchor="middle" fill="#555">-1,000</text>
@@ -253,27 +253,27 @@ Generated 2026-12-18 15:33.</p>
 <circle cx="615.3" cy="255.2" r="4" fill="#475569" opacity="0.75"/>
 <circle cx="615.3" cy="255.2" r="4" fill="#475569" opacity="0.75"/>
 <circle cx="615.3" cy="255.2" r="4" fill="#475569" opacity="0.75"/>
-<circle cx="96" cy="47" r="4" fill="#2563eb"/>
-<text x="106" y="50" fill="#222">gemma4:12b (dense): quadratic fit (R² = 1.000); linear R² = 1.000</text>
-<circle cx="96" cy="64" r="4" fill="#d97706"/>
-<text x="106" y="67" fill="#222">corpus (bench.py): quadratic fit (R² = 1.000); linear R² = 0.999</text>
-<circle cx="96" cy="81" r="4" fill="#059669"/>
-<text x="106" y="84" fill="#222">deepseek-r1:14b: quadratic fit (R² = 0.999); linear R² = 0.998</text>
-<circle cx="96" cy="98" r="4" fill="#7c3aed"/>
-<text x="106" y="101" fill="#222">gemma3:12b: quadratic fit (R² = 0.999); linear R² = 0.999</text>
-<circle cx="96" cy="115" r="4" fill="#db2777"/>
-<text x="106" y="118" fill="#222">gpt-oss:20b: quadratic fit (R² = 0.987); linear R² = 0.982</text>
-<circle cx="96" cy="132" r="4" fill="#0891b2"/>
-<text x="106" y="135" fill="#222">qwen2.5-coder:14b: quadratic fit (R² = 1.000); linear R² = 1.000</text>
-<circle cx="96" cy="149" r="4" fill="#ca8a04"/>
-<text x="106" y="152" fill="#222">qwen3.5:9b: quadratic fit (R² = 1.000); linear R² = 0.999</text>
-<circle cx="96" cy="166" r="4" fill="#dc2626"/>
-<text x="106" y="169" fill="#222">qwen3:8b: quadratic fit (R² = 0.998); linear R² = 0.997</text>
-<circle cx="96" cy="183" r="4" fill="#475569"/>
-<text x="106" y="186" fill="#222">qwen3-coder:30b (MoE): quadratic fit (R² = 1.000); linear R² = 0.997</text>
+<circle cx="84" cy="414" r="4" fill="#2563eb"/>
+<text x="94" y="418" fill="#222" font-size="11.5">gemma4:12b (dense) — quad R² 1.000 (lin 1.000)</text>
+<circle cx="84" cy="430" r="4" fill="#d97706"/>
+<text x="94" y="434" fill="#222" font-size="11.5">corpus (bench.py) — quad R² 1.000 (lin 0.999)</text>
+<circle cx="84" cy="446" r="4" fill="#059669"/>
+<text x="94" y="450" fill="#222" font-size="11.5">deepseek-r1:14b — quad R² 0.999 (lin 0.998)</text>
+<circle cx="363" cy="446" r="4" fill="#7c3aed"/>
+<text x="373" y="450" fill="#222" font-size="11.5">gemma3:12b — quad R² 0.999 (lin 0.999)</text>
+<circle cx="84" cy="462" r="4" fill="#db2777"/>
+<text x="94" y="466" fill="#222" font-size="11.5">gpt-oss:20b — quad R² 0.987 (lin 0.982)</text>
+<circle cx="340" cy="462" r="4" fill="#0891b2"/>
+<text x="350" y="466" fill="#222" font-size="11.5">qwen2.5-coder:14b — quad R² 1.000 (lin 1.000)</text>
+<circle cx="84" cy="478" r="4" fill="#ca8a04"/>
+<text x="94" y="482" fill="#222" font-size="11.5">qwen3.5:9b — quad R² 1.000 (lin 0.999)</text>
+<circle cx="334" cy="478" r="4" fill="#dc2626"/>
+<text x="344" y="482" fill="#222" font-size="11.5">qwen3:8b — quad R² 0.998 (lin 0.997)</text>
+<circle cx="84" cy="494" r="4" fill="#475569"/>
+<text x="94" y="498" fill="#222" font-size="11.5">qwen3-coder:30b (MoE) — quad R² 1.000 (lin 0.997)</text>
 <text x="632" y="52" text-anchor="end" fill="#888" font-style="italic">response: 128 tokens</text>
-</svg><figcaption><p><strong>Quadratic trendline</strong> (R² = 0.99973 vs 0.99966 for linear; log/exp lose badly): TTFT ≈ 7.8 ms per prompt token with mild upward curvature, because the per-token prefill cost grows slowly with context. The ~400 ms fixed-overhead floor makes small rungs sit above the trend. Corpus points track the synthetic line closely.</p></figcaption></figure><figure><svg viewBox="0 0 660 400" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
-<rect width="660" height="400" fill="#fff"/>
+</svg><figcaption><p><strong>Quadratic trendline</strong> (R² = 0.99973 vs 0.99966 for linear; log/exp lose badly): TTFT ≈ 7.8 ms per prompt token with mild upward curvature, because the per-token prefill cost grows slowly with context. The ~400 ms fixed-overhead floor makes small rungs sit above the trend. Corpus points track the synthetic line closely.</p></figcaption></figure><figure><svg viewBox="0 0 660 506" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
+<rect width="660" height="506" fill="#fff"/>
 <text x="330.0" y="18" text-anchor="middle" font-size="15" font-weight="600" fill="#111">Prefill rate vs prompt size</text>
 <line x1="-44.6" y1="46" x2="-44.6" y2="342" stroke="#eee"/>
 <text x="-44.6" y="360" text-anchor="middle" fill="#555">-1,000</text>
@@ -508,27 +508,27 @@ Generated 2026-12-18 15:33.</p>
 <circle cx="615.3" cy="129.5" r="4" fill="#475569" opacity="0.75"/>
 <circle cx="615.3" cy="129.5" r="4" fill="#475569" opacity="0.75"/>
 <circle cx="615.3" cy="129.6" r="4" fill="#475569" opacity="0.75"/>
-<circle cx="96" cy="47" r="4" fill="#2563eb"/>
-<text x="106" y="50" fill="#222">gemma4:12b (dense): quadratic fit (R² = 0.965); linear R² = 0.876</text>
-<circle cx="96" cy="64" r="4" fill="#d97706"/>
-<text x="106" y="67" fill="#222">corpus (bench.py): quadratic fit (R² = 0.881); linear R² = 0.881</text>
-<circle cx="96" cy="81" r="4" fill="#059669"/>
-<text x="106" y="84" fill="#222">deepseek-r1:14b: quadratic fit (R² = 0.814); linear R² = 0.798</text>
-<circle cx="96" cy="98" r="4" fill="#7c3aed"/>
-<text x="106" y="101" fill="#222">gemma3:12b: quadratic fit (R² = 0.451); linear R² = 0.165</text>
-<circle cx="96" cy="115" r="4" fill="#db2777"/>
-<text x="106" y="118" fill="#222">gpt-oss:20b: quadratic fit (R² = 0.399); linear R² = 0.006</text>
-<circle cx="96" cy="132" r="4" fill="#0891b2"/>
-<text x="106" y="135" fill="#222">qwen2.5-coder:14b: quadratic fit (R² = 0.441); linear R² = 0.300</text>
-<circle cx="96" cy="149" r="4" fill="#ca8a04"/>
-<text x="106" y="152" fill="#222">qwen3.5:9b: quadratic fit (R² = 0.112); linear R² = 0.083</text>
-<circle cx="96" cy="166" r="4" fill="#dc2626"/>
-<text x="106" y="169" fill="#222">qwen3:8b: quadratic fit (R² = 0.612); linear R² = 0.383</text>
-<circle cx="96" cy="183" r="4" fill="#475569"/>
-<text x="106" y="186" fill="#222">qwen3-coder:30b (MoE): quadratic fit (R² = 0.339); linear R² = 0.048</text>
+<circle cx="84" cy="414" r="4" fill="#2563eb"/>
+<text x="94" y="418" fill="#222" font-size="11.5">gemma4:12b (dense) — quad R² 0.965 (lin 0.876)</text>
+<circle cx="84" cy="430" r="4" fill="#d97706"/>
+<text x="94" y="434" fill="#222" font-size="11.5">corpus (bench.py) — quad R² 0.881 (lin 0.881)</text>
+<circle cx="84" cy="446" r="4" fill="#059669"/>
+<text x="94" y="450" fill="#222" font-size="11.5">deepseek-r1:14b — quad R² 0.814 (lin 0.798)</text>
+<circle cx="363" cy="446" r="4" fill="#7c3aed"/>
+<text x="373" y="450" fill="#222" font-size="11.5">gemma3:12b — quad R² 0.451 (lin 0.165)</text>
+<circle cx="84" cy="462" r="4" fill="#db2777"/>
+<text x="94" y="466" fill="#222" font-size="11.5">gpt-oss:20b — quad R² 0.399 (lin 0.006)</text>
+<circle cx="340" cy="462" r="4" fill="#0891b2"/>
+<text x="350" y="466" fill="#222" font-size="11.5">qwen2.5-coder:14b — quad R² 0.441 (lin 0.300)</text>
+<circle cx="84" cy="478" r="4" fill="#ca8a04"/>
+<text x="94" y="482" fill="#222" font-size="11.5">qwen3.5:9b — quad R² 0.112 (lin 0.083)</text>
+<circle cx="334" cy="478" r="4" fill="#dc2626"/>
+<text x="344" y="482" fill="#222" font-size="11.5">qwen3:8b — quad R² 0.612 (lin 0.383)</text>
+<circle cx="84" cy="494" r="4" fill="#475569"/>
+<text x="94" y="498" fill="#222" font-size="11.5">qwen3-coder:30b (MoE) — quad R² 0.339 (lin 0.048)</text>
 <text x="632" y="52" text-anchor="end" fill="#888" font-style="italic">same data as TTFT plot</text>
-</svg><figcaption><p><strong>Quadratic beats linear here</strong> (R² = 0.965 vs 0.876): the prefill rate declines from ~157 to ~131 tok/s as the context grows — per-token prefill cost is not quite constant (KV-cache/attention costs grow with sequence length). Log, exponential, and amortized-overhead (x/(c+x/s)) models fit worse (R² 0.56–0.93). An asymptote model (a + b/x) also loses (R² = 0.60) — the decline is slow and linear in tokens, not a 1/x overhead effect.</p></figcaption></figure><figure><svg viewBox="0 0 660 400" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
-<rect width="660" height="400" fill="#fff"/>
+</svg><figcaption><p><strong>Quadratic beats linear here</strong> (R² = 0.965 vs 0.876): the prefill rate declines from ~157 to ~131 tok/s as the context grows — per-token prefill cost is not quite constant (KV-cache/attention costs grow with sequence length). Log, exponential, and amortized-overhead (x/(c+x/s)) models fit worse (R² 0.56–0.93). An asymptote model (a + b/x) also loses (R² = 0.60) — the decline is slow and linear in tokens, not a 1/x overhead effect.</p></figcaption></figure><figure><svg viewBox="0 0 660 490" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
+<rect width="660" height="490" fill="#fff"/>
 <text x="330.0" y="18" text-anchor="middle" font-size="15" font-weight="600" fill="#111">Decode rate vs prompt size</text>
 <line x1="-44.6" y1="46" x2="-44.6" y2="342" stroke="#eee"/>
 <text x="-44.6" y="360" text-anchor="middle" fill="#555">-1,000</text>
@@ -763,27 +763,27 @@ Generated 2026-12-18 15:33.</p>
 <circle cx="615.3" cy="143.1" r="4" fill="#475569" opacity="0.75"/>
 <circle cx="615.3" cy="127.5" r="4" fill="#475569" opacity="0.75"/>
 <circle cx="615.3" cy="131.1" r="4" fill="#475569" opacity="0.75"/>
-<circle cx="96" cy="47" r="4" fill="#2563eb"/>
-<text x="106" y="50" fill="#222">gemma4:12b (dense): linear fit y = -0.00105025·x + 22 (R² = 0.473) — slope ≈ −0.001 tok/s per token (−4 tok/s over the full range)</text>
-<circle cx="96" cy="64" r="4" fill="#d97706"/>
-<text x="106" y="67" fill="#222">corpus (bench.py): linear fit y = -0.00164428·x + 21 (R² = 0.864)</text>
-<circle cx="96" cy="81" r="4" fill="#059669"/>
-<text x="106" y="84" fill="#222">deepseek-r1:14b: linear fit y = -0.000371228·x + 11 (R² = 0.611)</text>
-<circle cx="96" cy="98" r="4" fill="#7c3aed"/>
-<text x="106" y="101" fill="#222">gemma3:12b: linear fit y = -0.000286817·x + 12 (R² = 0.456)</text>
-<circle cx="96" cy="115" r="4" fill="#db2777"/>
-<text x="106" y="118" fill="#222">gpt-oss:20b: linear fit y = -0.000947562·x + 26 (R² = 0.720)</text>
-<circle cx="96" cy="132" r="4" fill="#0891b2"/>
-<text x="106" y="135" fill="#222">qwen2.5-coder:14b: linear fit y = -0.000363818·x + 12 (R² = 0.874)</text>
-<circle cx="96" cy="149" r="4" fill="#ca8a04"/>
-<text x="106" y="152" fill="#222">qwen3.5:9b: linear fit y = -0.000822821·x + 24 (R² = 0.317)</text>
-<circle cx="96" cy="166" r="4" fill="#dc2626"/>
-<text x="106" y="169" fill="#222">qwen3:8b: linear fit y = -0.000552937·x + 18 (R² = 0.329)</text>
-<circle cx="96" cy="183" r="4" fill="#475569"/>
-<text x="106" y="186" fill="#222">qwen3-coder:30b (MoE): linear fit y = -0.00195928·x + 39 (R² = 0.924)</text>
+<circle cx="84" cy="414" r="4" fill="#2563eb"/>
+<text x="94" y="418" fill="#222" font-size="11.5">gemma4:12b (dense) — linear R² 0.473</text>
+<circle cx="323" cy="414" r="4" fill="#d97706"/>
+<text x="333" y="418" fill="#222" font-size="11.5">corpus (bench.py) — linear R² 0.864</text>
+<circle cx="84" cy="430" r="4" fill="#059669"/>
+<text x="94" y="434" fill="#222" font-size="11.5">deepseek-r1:14b — linear R² 0.611</text>
+<circle cx="305" cy="430" r="4" fill="#7c3aed"/>
+<text x="315" y="434" fill="#222" font-size="11.5">gemma3:12b — linear R² 0.456</text>
+<circle cx="84" cy="446" r="4" fill="#db2777"/>
+<text x="94" y="450" fill="#222" font-size="11.5">gpt-oss:20b — linear R² 0.720</text>
+<circle cx="282" cy="446" r="4" fill="#0891b2"/>
+<text x="292" y="450" fill="#222" font-size="11.5">qwen2.5-coder:14b — linear R² 0.874</text>
+<circle cx="84" cy="462" r="4" fill="#ca8a04"/>
+<text x="94" y="466" fill="#222" font-size="11.5">qwen3.5:9b — linear R² 0.317</text>
+<circle cx="276" cy="462" r="4" fill="#dc2626"/>
+<text x="286" y="466" fill="#222" font-size="11.5">qwen3:8b — linear R² 0.329</text>
+<circle cx="84" cy="478" r="4" fill="#475569"/>
+<text x="94" y="482" fill="#222" font-size="11.5">qwen3-coder:30b (MoE) — linear R² 0.924</text>
 <text x="632" y="52" text-anchor="end" fill="#888" font-style="italic">response: 128 tokens</text>
-</svg><figcaption><p><strong>Small linear drift, no meaningful curvature</strong> — the fitted slope is −0.001 tok/s per prompt token (≈ −4 tok/s across the whole 64→3900 range), consistent with slightly costlier attention over longer KV. Higher-order models score similar R² (0.49–0.66) by fitting run-order jitter; R² on a nearly-flat line mostly measures noise, not signal.</p></figcaption></figure><figure><svg viewBox="0 0 660 400" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
-<rect width="660" height="400" fill="#fff"/>
+</svg><figcaption><p><strong>Small linear drift, no meaningful curvature</strong> — the fitted slope is −0.001 tok/s per prompt token (≈ −4 tok/s across the whole 64→3900 range), consistent with slightly costlier attention over longer KV. Higher-order models score similar R² (0.49–0.66) by fitting run-order jitter; R² on a nearly-flat line mostly measures noise, not signal.</p></figcaption></figure><figure><svg viewBox="0 0 660 426" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
+<rect width="660" height="426" fill="#fff"/>
 <text x="330.0" y="18" text-anchor="middle" font-size="15" font-weight="600" fill="#111">Decode rate vs response size</text>
 <line x1="24.9" y1="46" x2="24.9" y2="342" stroke="#eee"/>
 <text x="24.9" y="360" text-anchor="middle" fill="#555">0</text>
@@ -826,8 +826,8 @@ Generated 2026-12-18 15:33.</p>
 <circle cx="615.3" cy="190.2" r="4" fill="#2563eb" opacity="0.75"/>
 <circle cx="615.3" cy="66.4" r="4" fill="#2563eb" opacity="0.75"/>
 <circle cx="615.3" cy="94.9" r="4" fill="#2563eb" opacity="0.75"/>
-<circle cx="96" cy="47" r="4" fill="#2563eb"/>
-<text x="106" y="50" fill="#222">512-token prompt: linear fit y = 0.0187726·x + 19 (R² = 0.400) — slope +0.019, 95% CI [+0.002, +0.034]</text>
+<circle cx="84" cy="414" r="4" fill="#2563eb"/>
+<text x="94" y="418" fill="#222" font-size="11.5">512-token prompt — linear R² 0.400</text>
 <text x="632" y="52" text-anchor="end" fill="#888" font-style="italic">prompt: 512 tokens</text>
 </svg><figcaption><p><strong>Positive linear slope (+0.019 tok/s per response token)</strong> with a bootstrap 95% CI of [+0.002, +0.034] — real but modest: longer generations amortize per-run scheduling overhead over more tokens. Response length is a controlled variable elsewhere (<code>num_predict</code> cap, <code>done=length</code>), which is why the other plots hold it fixed at 128.</p></figcaption></figure>
 </body></html>

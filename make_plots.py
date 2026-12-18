@@ -100,9 +100,10 @@ def fmt(v):
 
 
 def scatter(title, xlabel, ylabel, series, note=""):
-    """series: list of dicts {name, color, pts, f, label}. The trendline is
+    """series: list of dicts {name, color, pts, f, legend}. The trendline is
     drawn as a polyline sampled across the series' x-range (quadratics need
-    more than two endpoints)."""
+    more than two endpoints). The legend is rendered BELOW the chart area so
+    it never overlaps the data."""
     all_pts = [p for s in series for p in s["pts"]]
     x0, x1 = min(p[0] for p in all_pts), max(p[0] for p in all_pts)
     y0, y1 = min(p[1] for p in all_pts), max(p[1] for p in all_pts)
@@ -115,9 +116,25 @@ def scatter(title, xlabel, ylabel, series, note=""):
     def Y(y):
         return H - B - (y - y0) / (y1 - y0) * (H - T - B)
 
-    svg = [f'<svg viewBox="0 0 {W} {H}" xmlns="http://www.w3.org/2000/svg" '
+    # flow-layout legend rows below the chart (estimated text widths)
+    legend_rows = []
+    row, row_w = [], 0
+    for s in series:
+        entry_w = 8 + 4 + len(s["legend"]) * 5.8 + 18
+        if row and row_w + entry_w > W - L - R - 10:
+            legend_rows.append(row)
+            row, row_w = [], 0
+        row.append((s["color"], s["legend"], entry_w))
+        row_w += entry_w
+    if row:
+        legend_rows.append(row)
+    legend_h = 10 + len(legend_rows) * 16
+    H_total = H + legend_h
+    y0_leg = H + 6
+
+    svg = [f'<svg viewBox="0 0 {W} {H_total}" xmlns="http://www.w3.org/2000/svg" '
            f'font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">']
-    svg.append(f'<rect width="{W}" height="{H}" fill="#fff"/>')
+    svg.append(f'<rect width="{W}" height="{H_total}" fill="#fff"/>')
     svg.append(f'<text x="{W/2}" y="18" text-anchor="middle" font-size="15" '
                f'font-weight="600" fill="#111">{html.escape(title)}</text>')
     for t in ticks(x0, x1):
@@ -142,11 +159,15 @@ def scatter(title, xlabel, ylabel, series, note=""):
                    f'stroke-width="2" opacity="0.85"/>')
         for x, y in s["pts"]:
             svg.append(f'<circle cx="{X(x):.1f}" cy="{Y(y):.1f}" r="4" fill="{s["color"]}" opacity="0.75"/>')
-    lx, ly = L + 12, T + 4
-    for i, s in enumerate(series):
-        yb = ly + i * 17
-        svg.append(f'<circle cx="{lx+6}" cy="{yb-3}" r="4" fill="{s["color"]}"/>')
-        svg.append(f'<text x="{lx+16}" y="{yb}" fill="#222">{html.escape(s["label"])}</text>')
+    # legend under the chart
+    for ri, lrow in enumerate(legend_rows):
+        yb = y0_leg + 12 + ri * 16
+        cx = L
+        for color, text, entry_w in lrow:
+            svg.append(f'<circle cx="{cx+6:.0f}" cy="{yb-4:.0f}" r="4" fill="{color}"/>')
+            svg.append(f'<text x="{cx+16:.0f}" y="{yb:.0f}" fill="#222" '
+                       f'font-size="11.5">{html.escape(text)}</text>')
+            cx += entry_w
     if note:
         svg.append(f'<text x="{W-R-4}" y="{T+6}" text-anchor="end" fill="#888" font-style="italic">'
                    f'{html.escape(note)}</text>')
@@ -192,13 +213,16 @@ def main():
             _, a, b, c = fit_quad(pts)
             r2q = fit_r2(pts, fit_quad(pts)[0])
             f = fit_quad(pts)[0]
+            legend = f"{name} — quad R² {r2q:.3f} (lin {r2:.3f})"
             label = (f"{name}: quadratic fit (R² = {r2q:.3f}); linear R² = {r2:.3f}"
                      + (f" — {model_note}" if model_note else ""))
         else:
             f, a, b, r2l = fit_linear(pts)
+            legend = f"{name} — linear R² {r2l:.3f}"
             label = (f"{name}: linear fit y = {fmt(b)}·x + {fmt(a)} (R² = {r2l:.3f})"
                      + (f" — {model_note}" if model_note else ""))
-        return {"name": name, "color": color, "pts": pts, "f": f, "label": label}
+        return {"name": name, "color": color, "pts": pts, "f": f, "label": label,
+                "legend": legend}
 
     # 1. TTFT vs prompt tokens — quadratic (mild curvature: prefill rate declines)
     s = series(synth, "prompt_eval_count", lambda r: r["ttft_ms"], "gemma4:12b (dense)", "#2563eb", "quad")

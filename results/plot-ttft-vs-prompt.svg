@@ -1,5 +1,5 @@
-<svg viewBox="0 0 660 400" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
-<rect width="660" height="400" fill="#fff"/>
+<svg viewBox="0 0 660 506" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
+<rect width="660" height="506" fill="#fff"/>
 <text x="330.0" y="18" text-anchor="middle" font-size="15" font-weight="600" fill="#111">TTFT vs prompt size</text>
 <line x1="-44.6" y1="46" x2="-44.6" y2="342" stroke="#eee"/>
 <text x="-44.6" y="360" text-anchor="middle" fill="#555">-1,000</text>
@@ -236,23 +236,23 @@
 <circle cx="615.3" cy="255.2" r="4" fill="#475569" opacity="0.75"/>
 <circle cx="615.3" cy="255.2" r="4" fill="#475569" opacity="0.75"/>
 <circle cx="615.3" cy="255.2" r="4" fill="#475569" opacity="0.75"/>
-<circle cx="96" cy="47" r="4" fill="#2563eb"/>
-<text x="106" y="50" fill="#222">gemma4:12b (dense): quadratic fit (R² = 1.000); linear R² = 1.000</text>
-<circle cx="96" cy="64" r="4" fill="#d97706"/>
-<text x="106" y="67" fill="#222">corpus (bench.py): quadratic fit (R² = 1.000); linear R² = 0.999</text>
-<circle cx="96" cy="81" r="4" fill="#059669"/>
-<text x="106" y="84" fill="#222">deepseek-r1:14b: quadratic fit (R² = 0.999); linear R² = 0.998</text>
-<circle cx="96" cy="98" r="4" fill="#7c3aed"/>
-<text x="106" y="101" fill="#222">gemma3:12b: quadratic fit (R² = 0.999); linear R² = 0.999</text>
-<circle cx="96" cy="115" r="4" fill="#db2777"/>
-<text x="106" y="118" fill="#222">gpt-oss:20b: quadratic fit (R² = 0.987); linear R² = 0.982</text>
-<circle cx="96" cy="132" r="4" fill="#0891b2"/>
-<text x="106" y="135" fill="#222">qwen2.5-coder:14b: quadratic fit (R² = 1.000); linear R² = 1.000</text>
-<circle cx="96" cy="149" r="4" fill="#ca8a04"/>
-<text x="106" y="152" fill="#222">qwen3.5:9b: quadratic fit (R² = 1.000); linear R² = 0.999</text>
-<circle cx="96" cy="166" r="4" fill="#dc2626"/>
-<text x="106" y="169" fill="#222">qwen3:8b: quadratic fit (R² = 0.998); linear R² = 0.997</text>
-<circle cx="96" cy="183" r="4" fill="#475569"/>
-<text x="106" y="186" fill="#222">qwen3-coder:30b (MoE): quadratic fit (R² = 1.000); linear R² = 0.997</text>
+<circle cx="84" cy="414" r="4" fill="#2563eb"/>
+<text x="94" y="418" fill="#222" font-size="11.5">gemma4:12b (dense) — quad R² 1.000 (lin 1.000)</text>
+<circle cx="84" cy="430" r="4" fill="#d97706"/>
+<text x="94" y="434" fill="#222" font-size="11.5">corpus (bench.py) — quad R² 1.000 (lin 0.999)</text>
+<circle cx="84" cy="446" r="4" fill="#059669"/>
+<text x="94" y="450" fill="#222" font-size="11.5">deepseek-r1:14b — quad R² 0.999 (lin 0.998)</text>
+<circle cx="363" cy="446" r="4" fill="#7c3aed"/>
+<text x="373" y="450" fill="#222" font-size="11.5">gemma3:12b — quad R² 0.999 (lin 0.999)</text>
+<circle cx="84" cy="462" r="4" fill="#db2777"/>
+<text x="94" y="466" fill="#222" font-size="11.5">gpt-oss:20b — quad R² 0.987 (lin 0.982)</text>
+<circle cx="340" cy="462" r="4" fill="#0891b2"/>
+<text x="350" y="466" fill="#222" font-size="11.5">qwen2.5-coder:14b — quad R² 1.000 (lin 1.000)</text>
+<circle cx="84" cy="478" r="4" fill="#ca8a04"/>
+<text x="94" y="482" fill="#222" font-size="11.5">qwen3.5:9b — quad R² 1.000 (lin 0.999)</text>
+<circle cx="334" cy="478" r="4" fill="#dc2626"/>
+<text x="344" y="482" fill="#222" font-size="11.5">qwen3:8b — quad R² 0.998 (lin 0.997)</text>
+<circle cx="84" cy="494" r="4" fill="#475569"/>
+<text x="94" y="498" fill="#222" font-size="11.5">qwen3-coder:30b (MoE) — quad R² 1.000 (lin 0.997)</text>
 <text x="632" y="52" text-anchor="end" fill="#888" font-style="italic">response: 128 tokens</text>
 </svg>

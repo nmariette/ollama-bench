@@ -1,5 +1,5 @@
-<svg viewBox="0 0 660 400" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
-<rect width="660" height="400" fill="#fff"/>
+<svg viewBox="0 0 660 490" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="12">
+<rect width="660" height="490" fill="#fff"/>
 <text x="330.0" y="18" text-anchor="middle" font-size="15" font-weight="600" fill="#111">Decode rate vs prompt size</text>
 <line x1="-44.6" y1="46" x2="-44.6" y2="342" stroke="#eee"/>
 <text x="-44.6" y="360" text-anchor="middle" fill="#555">-1,000</text>
@@ -234,23 +234,23 @@
 <circle cx="615.3" cy="143.1" r="4" fill="#475569" opacity="0.75"/>
 <circle cx="615.3" cy="127.5" r="4" fill="#475569" opacity="0.75"/>
 <circle cx="615.3" cy="131.1" r="4" fill="#475569" opacity="0.75"/>
-<circle cx="96" cy="47" r="4" fill="#2563eb"/>
-<text x="106" y="50" fill="#222">gemma4:12b (dense): linear fit y = -0.00105025·x + 22 (R² = 0.473) — slope ≈ −0.001 tok/s per token (−4 tok/s over the full range)</text>
-<circle cx="96" cy="64" r="4" fill="#d97706"/>
-<text x="106" y="67" fill="#222">corpus (bench.py): linear fit y = -0.00164428·x + 21 (R² = 0.864)</text>
-<circle cx="96" cy="81" r="4" fill="#059669"/>
-<text x="106" y="84" fill="#222">deepseek-r1:14b: linear fit y = -0.000371228·x + 11 (R² = 0.611)</text>
-<circle cx="96" cy="98" r="4" fill="#7c3aed"/>
-<text x="106" y="101" fill="#222">gemma3:12b: linear fit y = -0.000286817·x + 12 (R² = 0.456)</text>
-<circle cx="96" cy="115" r="4" fill="#db2777"/>
-<text x="106" y="118" fill="#222">gpt-oss:20b: linear fit y = -0.000947562·x + 26 (R² = 0.720)</text>
-<circle cx="96" cy="132" r="4" fill="#0891b2"/>
-<text x="106" y="135" fill="#222">qwen2.5-coder:14b: linear fit y = -0.000363818·x + 12 (R² = 0.874)</text>
-<circle cx="96" cy="149" r="4" fill="#ca8a04"/>
-<text x="106" y="152" fill="#222">qwen3.5:9b: linear fit y = -0.000822821·x + 24 (R² = 0.317)</text>
-<circle cx="96" cy="166" r="4" fill="#dc2626"/>
-<text x="106" y="169" fill="#222">qwen3:8b: linear fit y = -0.000552937·x + 18 (R² = 0.329)</text>
-<circle cx="96" cy="183" r="4" fill="#475569"/>
-<text x="106" y="186" fill="#222">qwen3-coder:30b (MoE): linear fit y = -0.00195928·x + 39 (R² = 0.924)</text>
+<circle cx="84" cy="414" r="4" fill="#2563eb"/>
+<text x="94" y="418" fill="#222" font-size="11.5">gemma4:12b (dense) — linear R² 0.473</text>
+<circle cx="323" cy="414" r="4" fill="#d97706"/>
+<text x="333" y="418" fill="#222" font-size="11.5">corpus (bench.py) — linear R² 0.864</text>
+<circle cx="84" cy="430" r="4" fill="#059669"/>
+<text x="94" y="434" fill="#222" font-size="11.5">deepseek-r1:14b — linear R² 0.611</text>
+<circle cx="305" cy="430" r="4" fill="#7c3aed"/>
+<text x="315" y="434" fill="#222" font-size="11.5">gemma3:12b — linear R² 0.456</text>
+<circle cx="84" cy="446" r="4" fill="#db2777"/>
+<text x="94" y="450" fill="#222" font-size="11.5">gpt-oss:20b — linear R² 0.720</text>
+<circle cx="282" cy="446" r="4" fill="#0891b2"/>
+<text x="292" y="450" fill="#222" font-size="11.5">qwen2.5-coder:14b — linear R² 0.874</text>
+<circle cx="84" cy="462" r="4" fill="#ca8a04"/>
+<text x="94" y="466" fill="#222" font-size="11.5">qwen3.5:9b — linear R² 0.317</text>
+<circle cx="276" cy="462" r="4" fill="#dc2626"/>
+<text x="286" y="466" fill="#222" font-size="11.5">qwen3:8b — linear R² 0.329</text>
+<circle cx="84" cy="478" r="4" fill="#475569"/>
+<text x="94" y="482" fill="#222" font-size="11.5">qwen3-coder:30b (MoE) — linear R² 0.924</text>
 <text x="632" y="52" text-anchor="end" fill="#888" font-style="italic">response: 128 tokens</text>
 </svg>
