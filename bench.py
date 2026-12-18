@@ -94,6 +94,12 @@ class RunResult:
         return None
 
     @property
+    def prefill_tps(self):
+        if self.prompt_eval_count and self.prompt_eval_duration_s > 0:
+            return self.prompt_eval_count / self.prompt_eval_duration_s
+        return None
+
+    @property
     def client_steady_tps(self):
         if self.ttft_ms is None or not self.token_gaps_ms:
             return None
@@ -335,6 +341,7 @@ def summarize(runs, target_tokens=None):
     srv = [r.server_tps for r in runs if r.server_tps]
     steady = [r.client_steady_tps for r in runs if r.client_steady_tps]
     e2e = [r.client_e2e_tps for r in runs if r.client_e2e_tps]
+    prefill = [r.prefill_tps for r in runs if r.prefill_tps]
     gaps = [g for r in runs for g in r.token_gaps_ms]
     pevals = [r.prompt_eval_duration_s * 1000 for r in runs if r.prompt_eval_duration_s]
     ptoks = [r.prompt_eval_count for r in runs if r.prompt_eval_count]
@@ -346,6 +353,7 @@ def summarize(runs, target_tokens=None):
         "median_server_tps": percentile(srv, 50) if srv else None,
         "median_steady_tps": percentile(steady, 50) if steady else None,
         "median_e2e_tps": percentile(e2e, 50) if e2e else None,
+        "median_prefill_tps": percentile(prefill, 50) if prefill else None,
         "mean_gap_ms": (sum(gaps) / len(gaps)) if gaps else None,
         "p95_gap_ms": percentile(gaps, 95) if gaps else None,
         "median_prompt_eval_ms": percentile(pevals, 50) if pevals else None,
@@ -357,8 +365,8 @@ def summarize(runs, target_tokens=None):
 def print_summary_table(summaries):
     """Print a markdown summary table, one row per size (or per prompt)."""
     hdr = ("| target tok | measured tok | n | TTFT med (ms) | TTFT p95 (ms) | "
-           "tok/s server | tok/s steady | gap mean (ms) | gap p95 (ms) | p-eval med (ms) | wall (s) |")
-    sep = "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+           "tok/s server | tok/s steady | p-eval tok/s | gap mean (ms) | gap p95 (ms) | p-eval med (ms) | wall (s) |")
+    sep = "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
     print()
     print(hdr)
     print(sep)
@@ -373,6 +381,7 @@ def print_summary_table(summaries):
         print(f"| {target} | {fmt(s['median_prompt_tokens'], 0)} | {s['n']} "
               f"| {fmt(s['median_ttft_ms'])} | {fmt(s['p95_ttft_ms'])} "
               f"| {fmt(s['median_server_tps'])} | {fmt(s['median_steady_tps'])} "
+              f"| {fmt(s['median_prefill_tps'])} "
               f"| {fmt(s['mean_gap_ms'])} | {fmt(s['p95_gap_ms'])} "
               f"| {fmt(s['median_prompt_eval_ms'])} "
               f"| {s['total_wall_s']:.1f} |")
