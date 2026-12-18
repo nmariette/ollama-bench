@@ -33,7 +33,7 @@ python3 --version          # 3.10+ (verified on 3.13)
 python3 bench.py -n 5
 
 # The full 8-size TTFT ladder (default sizes below):
-python3 bench.py --sizes "8,32,128,512,1024,2048,3072,3900" -n 3 --json-out results/baseline.json
+python3 bench.py --sizes "64,128,256,512,1024,2048,3072,3900" -n 3 --json-out results/baseline.json
 ```
 
 Each run prints one trace line; the run ends with a markdown summary table.
@@ -52,7 +52,8 @@ Each run prints one trace line; the run ends with a markdown summary table.
 | `--num-predict` | 128 | Max output tokens per run |
 | `--think` | off | Keep the model's reasoning stream on (see below) |
 | `--num-ctx` | server default | Override the context window (see below) |
-| `--sizes` | unset | Comma-separated ladder of approximate prompt sizes in **tokens** |
+| `--sizes` | unset | Comma-separated ladder of prompt sizes in **exact tokens** (calibrated via the tokenizer oracle) |
+| `--corpus` | unset | File to build prompts from real text instead of the synthetic filler (see corpus mode) |
 | `--json-out` | unset | Write raw per-run results + summary to a JSON file |
 | `--no-stream` | off | Benchmark a single non-streaming request (no TTFT possible) |
 | `--prompt-cache` | `vary` | `vary`: unique run id → server prefix-cache never hits. `fixed`: identical prompt each run → runs 2+ hit the cache |
@@ -104,6 +105,60 @@ file.)
 | `wall` | total time spent on this row's runs |
 
 Sanity rule of thumb: TTFT ≈ p-eval + ~100–200 ms of fixed overhead.
+
+## Prompt design for speed testing
+
+For *speed* benchmarking the prompt is an instrument, not a question — everything
+about it exists to control exactly one variable. The principles this harness
+implements, and why:
+
+1. **Size in tokens, counted by the server.** Never "1,000 words" — token counts
+   are what the compute cost follows, and they're tokenizer-specific. The harness
+   calibrates every rung against Ollama's own `prompt_eval_count` (a
+   `num_predict: 1` probe acts as a tokenizer oracle), so targets are exact
+   (±1 token; the baseline lands 0 tokens off across 24 runs).
+2. **Filler must be natural, varied-vocabulary text.** Repeated single words
+   degenerate (the tokenizer merges runs into long tokens, so "1,000 words" may
+   be ~100 tokens, and attention patterns are unrealistic); lorem ipsum clusters
+   words into atypical sizes. Repeating a natural sentence spreads across the
+   vocabulary like real text — and repeating it makes token count linear in
+   repeats, which is what the calibrator solves against.
+3. **A fixed task at the tail separates prefill from decode.** The same short
+   instruction ends every prompt, and a *listing* task is chosen deliberately:
+   it reliably fills the `--num-predict` cap (`done=length`), so every run
+   decodes the same number of tokens. TTFT then isolates prompt size, and tok/s
+   is measured over a constant decode budget. (A "what color is the sky?" task
+   was rejected — it stopped after 9 tokens, too few to average a rate over.)
+4. **Defeat the prefix cache deliberately — and know its failure modes.** Ollama
+   reuses KV for prompt prefixes, so repeated identical prompts get nearly-free
+   prompt evals. Every measured run gets a unique mixed-hex buster with pad-count
+   compensation (see the gotcha below — the new engine's matcher can *skip*
+   short divergent regions). Cache states are also legitimate subjects of
+   measurement: `--prompt-cache fixed` measures the warm path, `ollama stop`
+   before a run measures cold.
+5. **Prefer real text to be sure, verify the proxy otherwise.** The synthetic
+   ladder was cross-checked against real code (`--corpus bench.py`): prefill
+   within ~2% at equal token counts. If your production prompts are prose vs
+   code, spot-check with `--corpus` — the cost of being wrong is small but
+   non-zero.
+6. **Hygiene beats cleverness.** temperature 0 (or fixed seed), a warmup run,
+   ≥3–5 measured runs reported as median + p95, one invocation per clean
+   environment (back-to-back invocations can cache-hit on the previous one), and
+   no other clients sharing the server while benchmarking.
+
+### Plots
+
+All four charts — per-run scatter points, least-squares trendlines, R² in the
+legend — are in **`results/plots.html`** (self-contained, regenerate with
+`python3 make_plots.py`):
+
+- **TTFT vs prompt size** — linear ≈ 7.8 ms/token above the small-size floor
+- **Prefill tok/s vs prompt size** — flat above ~150 tokens, overhead-dominated below
+- **Decode tok/s vs prompt size** — no trend (slope ≈ 0): prompt length taxes
+  TTFT, not throughput
+- **Decode tok/s vs response size** — slight positive slope: longer generations
+  amortize per-run overhead better; everywhere else response length is held
+  fixed at 128 tokens by design
 
 ## Gotchas the harness handles (or that you should know)
 
@@ -159,8 +214,10 @@ python3 bench.py --model qwen3.8:27b --sizes "64,128,256,512,1024,2048,3072,3900
 python3 bench.py --corpus some_doc.txt --sizes "128,512,2048" -n 3
 ```
 
-Raw per-run data (every trace field, every gap) is in the `--json-out` file;
-`results/baseline_summary.json` holds the aggregated summary rows.
+Raw per-run data (every trace field, every gap) is in the `--json-out` file, with
+aggregated summary rows included in the same JSON; `results/plots.html` renders
+the per-run scatter plots, and `python3 make_plots.py` regenerates it from the
+JSON files in `results/`.
 
 ---
 
