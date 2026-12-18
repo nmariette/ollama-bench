@@ -366,6 +366,27 @@ Same run against **real code text** (`--corpus bench.py` — this repo's own sou
 Real code prefills within ~2% of the synthetic filler at the same token count —
 the synthetic ladder is a fair proxy for TTFT on this tokenizer.
 
+### Second model at the edge: qwen3.8:27b (raised cap)
+
+After `sudo sysctl iogpu.wired_limit_mb=20480` (cap → 20 GiB, server restarted to
+re-query), the 29.7B nvfp4 model (~19 GB) **loads 100% GPU** and the harness
+benchmarks it — calibration exact (`Δ+0`), preflight, retries, all paths proven
+multi-model. But wiring ~19 GB on a 24 GB machine leaves ~0.1 GiB free, and the
+numbers are **memory-thrash dominated**, not model speed:
+
+| model | target tok | TTFT (ms) | p-eval tok/s | decode tok/s |
+|---|---:|---:|---:|---:|
+| qwen3.8:27b (64-tok rung, run 1 after load) | 64 | 14,267 | 26 | 0.4 |
+| qwen3.8:27b (steady state) | 64 | 4,224 | 67 | 0.4 |
+
+Decode at 0.4 tok/s is system thrash (weights re-streamed while macOS pages out
+under 0.1 GiB free), not the model's speed — representative 27B numbers need a
+machine whose working-set budget comfortably exceeds the model (M4 Pro/Max, or
+≥32 GB RAM). The sysctl is runtime-only: revert with
+`sudo sysctl iogpu.wired_limit_mb=0` or reboot.
+
+Raw data: `results/qwen38_smoke.json` (per-run).
+
 ### How TTFT scaled with prompt length
 
 - **Linear above ~150 tokens, with mild curvature**: TTFT grows at **≈ 7.8 ms
