@@ -27,6 +27,19 @@ DEFAULT_MODEL = "gemma4:12b"
 DEFAULT_PROMPT = "Summarize the water cycle in three sentences."
 DEFAULT_SIZES = "8,32,128,512,1024,2048,3072,3900"
 
+# Ladder filler: natural, varied-vocabulary sentences (better spread across the
+# tokenizer than lorem ipsum or a single repeated word).
+FILLER = (
+    "The archive clerk catalogued every shipment on the manifest, noting dates, "
+    "weights, and final destinations before the harbor lights came on. "
+)
+# Fixed task appended at the end of every ladder prompt, so the generation task
+# is identical at every prompt size. A listing task reliably fills the
+# --num-predict cap (done=length) so the decode rate is measured over a
+# consistent number of tokens; keep --num-predict meaningful.
+TASK = "Then list as many distinct animals as you can, one per line, no commentary."
+APPROX_TOKENS_PER_WORD = 1.33  # English rule of thumb; measured counts reported
+
 API = {"generate": "/api/generate", "chat": "/api/chat"}
 
 
@@ -68,6 +81,7 @@ class RunResult:
     done_reason: str
     text: str
     thinking_text: str
+    target_tokens: int | None = None  # ladder position when using --sizes
 
     @property
     def n_tokens(self):
@@ -257,6 +271,29 @@ def timed_request(cfg: Config, prompt: str) -> RunResult:
     )
 
 
+def parse_sizes(spec: str | None) -> list[int] | None:
+    if not spec:
+        return None
+    sizes = []
+    for tok in spec.split(","):
+        s = int(tok.strip())
+        if s <= 0:
+            raise ValueError(f"size {s!r} must be a positive integer")
+        sizes.append(s)
+    return sizes
+
+
+def build_ladder_prompt(target_tokens: int) -> str:
+    """Approximate-token filler + fixed short task. Approximate because the
+    true count depends on the model's tokenizer; measured prompt_eval_count
+    is reported per run."""
+    task_tokens = int(len(TASK.split()) * APPROX_TOKENS_PER_WORD) + 2
+    words_needed = int(max(0, target_tokens - task_tokens) / APPROX_TOKENS_PER_WORD)
+    filler_words = (FILLER.split() * (words_needed // len(FILLER.split()) + 2))[:words_needed]
+    filler = " ".join(filler_words)
+    return f"{filler} {TASK}".strip() if filler else TASK
+
+
 def run_one(cfg: Config, prompt: str, i: int) -> RunResult:
     """One measured run; injects a unique prefix unless prompt-cache=fixed."""
     if cfg.prompt_cache == "vary":
@@ -285,9 +322,37 @@ def trace_line(r: RunResult, label: str) -> str:
 
 def main(argv=None):
     cfg = parse_args(argv)
+    sizes = parse_sizes(cfg.sizes)
 
     for i in range(cfg.warmup):
         run_one(cfg, cfg.prompt, f"w{i}")
+
+    if sizes is not None:
+        effective_ctx = cfg.num_ctx or 4096  # Ollama's vram-based default
+        for s in sizes:
+            if s + cfg.num_predict + 50 > effective_ctx:
+                print(f"WARNING: size {s} + {cfg.num_predict} output tokens will not fit the "
+                      f"{effective_ctx}-token context; the server will silently truncate the prompt. "
+                      f"Pass --num-ctx to raise it.", file=sys.stderr)
+        groups = []
+        for s in sizes:
+            prompt = build_ladder_prompt(s)
+            runs = []
+            for i in range(cfg.n):
+                r = run_one(cfg, prompt, i)
+                runs.append(r)
+                print(trace_line(r, f"size {s:>5} run {i}"))
+                if cfg.verbose:
+                    print(f"    text: {r.text.replace(chr(10), ' ')[:120]!r}")
+            groups.append({"target_tokens": s, "runs": runs})
+        if cfg.json_out:
+            with open(cfg.json_out, "w") as f:
+                json.dump({"config": asdict(cfg),
+                           "runs_by_size": [{"target_tokens": g["target_tokens"],
+                                             "runs": [asdict(r) for r in g["runs"]]} for g in groups]},
+                          f, indent=2)
+            print(f"wrote {cfg.json_out}")
+        return 0
 
     runs = []
     for i in range(cfg.n):
