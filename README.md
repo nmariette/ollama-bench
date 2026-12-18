@@ -61,7 +61,7 @@ Each run prints one trace line; the run ends with a markdown summary table.
 ### The size ladder
 
 ```bash
-python3 bench.py --sizes "8,32,128,512,1024,2048,3072,3900" -n 3
+python3 bench.py --sizes "64,128,256,512,1024,2048,3072,3900" -n 3
 ```
 
 Each size builds a prompt of filler sentences (varied vocabulary, so the tokenizer
@@ -70,16 +70,31 @@ same at every size, generation length is comparable — the listing task fills t
 `--num-predict` cap (`done=length`), so the decode rate is measured over a
 consistent 128 tokens.
 
-Sizes are **approximate tokens**; the true count depends on the model's tokenizer.
-That's fine: every run records Ollama's own `prompt_eval_count`, and the summary
-table reports the **measured** token count next to the target.
+**Sizes are exact tokens (±1).** Before measuring, the harness calibrates each rung
+against the *server's own tokenizer*: the Ollama server acts as a tokenizer oracle
+(a probe with `num_predict: 1` returns `prompt_eval_count` for any text). The
+calibrator finds the filler word count whose measured count lands on the target,
+then pads with one-token words to land exactly. Probes share the prompt-prefix
+cache with each other, so calibrating a rung costs roughly one prefill, not many.
+
+### Real-text corpus mode
+
+```bash
+python3 bench.py --corpus path/to/file.txt --sizes "128,512,2048" -n 3
+```
+
+Builds prompts by sampling a contiguous prefix of your own text (still ending in
+the fixed task, so decode length stays comparable) and calibrates it to the exact
+same token targets with the same oracle — prefill/TTFT measured on *real* content
+rather than synthetic filler. (`--corpus` alone runs the default ladder over the
+file.)
 
 ### Reading the summary table
 
 | column | meaning |
 |---|---|
 | `target tok` | the size you asked for |
-| `measured tok` | median real prompt tokens per Ollama's count |
+| `measured tok` | median real prompt tokens per Ollama's count (with exact calibration: == target) |
 | `TTFT med / p95` | request→first token; p95 across runs |
 | `tok/s server` | Ollama's accounting: eval_count / eval_duration |
 | `tok/s steady` | client-side: (tokens−1) ÷ (last token − first token) |
@@ -97,12 +112,23 @@ Sanity rule of thumb: TTFT ≈ p-eval + ~100–200 ms of fixed overhead.
   unmeasured run. If the model has been evicted (Ollama unloads after
   `OLLAMA_KEEP_ALIVE`, default 5 min), TTFT for the *first* request includes the
   reload — that's real user experience, but not decode performance, so warm up first.
+  For a fully clean run, `ollama stop <model>` first (evicts model *and* prompt cache).
 - **Ollama caches prompt prefixes (KV).** Sending the identical prompt twice makes
-  the second prompt-eval nearly free → artificially low TTFT. The harness prepends
-  a unique id to every run (`--prompt-cache vary`) so each run pays the true cost.
-  Use `--prompt-cache fixed` if you want to *study* the cache effect.
-- **`cache 4–6` in the trace is normal.** The chat template's opening tokens are
-  always cached across requests; that's the template header, not your prompt.
+  the second prompt-eval nearly free → artificially low TTFT. Every measured run is
+  given a unique buster (`--prompt-cache vary`), so each pays the true cost; use
+  `--prompt-cache fixed` to *study* the cache. Two more traps the harness navigates:
+  back-to-back invocations can cache-hit on the *previous* invocation's prompts
+  (wait out the 5-min keep-alive or `ollama stop` first), and other clients using
+  the same server corrupt in-flight benchmarks — the harness retries transient
+  5xx, but check `~/.ollama/logs/server.log` for `/v1/*` traffic from other
+  processes when numbers look odd.
+- **The engine's prefix matcher skips divergent tokens.** On Ollama 0.31, prompts
+  differing only in a *short* head region (a single common letter, or even 8
+  same-category digits) are reported as ~fully cached even though their token
+  sequences differ there — the matcher absorbs the divergence. That's why the
+  busters are mixed hex (genuinely diverges) with pad-count compensation to keep
+  exact totals, and why the per-run `cached` count in the trace is worth a glance:
+  it should sit near the template level (~4–12).
 - **Context window.** This server defaults to a 4096-token context
   (VRAM-based: 24 GB machine). The ladder's top size (3900) fits, barely.
   For larger prompts pass `--num-ctx 8192` (or higher — the model supports up to
@@ -128,7 +154,9 @@ python3 bench.py --sizes "1024,2048,4096,8192" --num-ctx 16384 -n 3
 # With thinking on (TTFT now includes first reasoning token):
 python3 bench.py -n 3 --think
 # Another model:
-python3 bench.py --model qwen3.8:27b --sizes "8,32,128,512,1024,2048,3072,3900" -n 3
+python3 bench.py --model qwen3.8:27b --sizes "64,128,256,512,1024,2048,3072,3900" -n 3
+# Real-text prefill measurement:
+python3 bench.py --corpus some_doc.txt --sizes "128,512,2048" -n 3
 ```
 
 Raw per-run data (every trace field, every gap) is in the `--json-out` file;
@@ -140,38 +168,51 @@ Raw per-run data (every trace field, every gap) is in the `--json-out` file;
 
 Machine: **Apple M4, 24 GB RAM** · Ollama with VRAM-based default context **4096** ·
 model `gemma4:12b` (12.4B, nvfp4 quant, 7.7 GB, max context 256K) · `think: false`,
-`temperature 0`, `num_predict 128`, streaming, prefix-cache defeated, 1 warmup.
-2026-12-18.
+`temperature 0`, `num_predict 128`, streaming, prefix-cache defeated (unique hex
+busters, pad-compensated), model freshly unloaded + 1 warmup. 2026-12-18.
 
-8 sizes × 3 runs = 24 measured runs:
+8 sizes × 3 runs = 24 measured runs, every rung calibrated to land on its target
+token count exactly:
 
 | target tok | measured tok | n | TTFT med (ms) | TTFT p95 (ms) | tok/s server | tok/s steady | p-eval tok/s | gap mean (ms) | gap p95 (ms) | p-eval med (ms) | wall (s) |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 8 | 43 | 3 | 599.2 | 628.4 | 19.4 | 19.7 | 95.2 | 49.9 | 144.7 | 451.7 | 20.9 |
-| 32 | 54 | 3 | 624.1 | 651.3 | 18.6 | 18.8 | 110.3 | 52.4 | 141.0 | 483.0 | 21.9 |
-| 128 | 143 | 3 | 1289.9 | 1492.2 | 21.7 | 22.1 | 124.9 | 45.0 | 132.9 | 1145.0 | 21.2 |
-| 512 | 500 | 3 | 3692.3 | 3845.6 | 18.9 | 19.3 | 148.0 | 50.0 | 145.3 | 3379.2 | 30.2 |
-| 1024 | 974 | 3 | 7447.3 | 7471.2 | 20.0 | 20.8 | 136.6 | 49.6 | 138.6 | 7144.4 | 41.3 |
-| 2048 | 1930 | 3 | 15372.4 | 15465.5 | 19.6 | 21.2 | 131.0 | 48.1 | 129.0 | 14727.8 | 64.4 |
-| 3072 | 2882 | 3 | 21790.7 | 21959.9 | 21.1 | 22.0 | 134.4 | 45.6 | 120.6 | 21443.9 | 82.1 |
-| 3900 | 3653 | 3 | 27299.1 | 27924.3 | 19.9 | 21.5 | 136.4 | 46.4 | 124.9 | 26780.0 | 100.2 |
+| 64 | 64 | 3 | 510.5 | 511.3 | 24.4 | 24.6 | 157.2 | 39.3 | 102.8 | 407.1 | 16.5 |
+| 128 | 128 | 3 | 976.0 | 986.7 | 21.4 | 21.6 | 152.3 | 46.3 | 128.8 | 840.2 | 20.5 |
+| 256 | 256 | 3 | 1854.2 | 1855.8 | 22.0 | 22.4 | 150.8 | 44.6 | 123.2 | 1697.8 | 22.6 |
+| 512 | 512 | 3 | 3632.3 | 3924.4 | 20.4 | 20.8 | 149.2 | 47.4 | 128.7 | 3432.6 | 29.2 |
+| 1024 | 1024 | 3 | 7501.6 | 7840.6 | 21.1 | 22.3 | 143.6 | 44.8 | 119.8 | 7130.5 | 39.9 |
+| 2048 | 2048 | 3 | 15903.9 | 16014.0 | 19.9 | 21.6 | 134.2 | 45.2 | 128.3 | 15260.1 | 64.7 |
+| 3072 | 3072 | 3 | 23944.1 | 24063.2 | 20.0 | 21.2 | 130.5 | 47.6 | 133.1 | 23541.4 | 90.0 |
+| 3900 | 3900 | 3 | 30287.4 | 30825.5 | 17.9 | 19.4 | 131.3 | 50.4 | 134.5 | 29712.7 | 110.6 |
+
+Max deviation from target across all 24 runs: **0 tokens** (each run lands exactly
+on its target per Ollama's own `prompt_eval_count`).
+
+Same run against **real code text** (`--corpus bench.py` — this repo's own source,
+~430 lines of Python), 3 sizes × 3 runs:
+
+| target tok | measured tok | TTFT med (ms) | tok/s steady | p-eval tok/s | p-eval med (ms) |
+|---:|---:|---:|---:|---:|---:|
+| 128 | 128 | 973.0 | 21.3 | 151.0 | 847.5 |
+| 512 | 512 | 3669.6 | 20.6 | 148.4 | 3450.6 |
+| 2048 | 2048 | 15486.1 | 17.5 | 136.7 | 14987.1 |
+
+Real code prefills within ~2% of the synthetic filler at the same token count —
+the synthetic ladder is a fair proxy for TTFT on this tokenizer.
 
 ### How TTFT scaled with prompt length
 
-- **Linear once past the small sizes**: from 143 → 3653 measured tokens, TTFT grows
-  almost exactly linearly at **≈ 7.5 ms per prompt token** — the reciprocal of the
-  prefill rate (≈ 130–150 tok/s).
-- **Small prompts are dominated by a fixed ~450 ms floor**: request RTT, chat
-  template processing, and the first decode tick. Sizes 8→54 tokens differ by only
-  25 ms of TTFT.
+- **Linear above ~150 tokens**: TTFT grows almost exactly linearly at **≈ 7.8 ms
+  per prompt token** — the reciprocal of the prefill rate (≈ 130–155 tok/s).
+- **Small prompts sit on a ~430 ms fixed floor**: request RTT, chat template
+  processing, and the first decode tick (64 tokens: 510 ms TTFT, of which 407 ms
+  is prompt eval).
 - **Decode speed is unaffected by prompt length** at this context size: steady
-  tok/s stays 19–22 tok/s from 43-token to 3653-token prompts. (Expect degradation
+  tok/s stays 17–25 tok/s from 64-token to 3900-token prompts. (Expect degradation
   only when the *context* grows enough to stress KV-cache memory — not tested here
   since the server caps at 4096 by default.)
-- **Prefill rate dips at very small sizes** (95–110 tok/s) — fixed overheads are
-  spread over few tokens; the stable prefill rate is ~135 tok/s.
 - Practical takeaway: on this machine, **prompt size, not output, is what moves
   first-token latency** — a 1K-token prompt costs ~7.5 s before the first token at
-  the default context, while each extra output token costs ~50 ms.
+  the default context, while each extra output token costs ~45 ms.
 
-Raw data: `results/baseline.json` (per-run), `results/baseline_summary.json` (aggregated).
+Raw data: `results/baseline.json` and `results/corpus_benchpy.json` (per-run).
