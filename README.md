@@ -488,6 +488,26 @@ harmony template alone measures ~91 tokens, so its ladder starts at 128
 - **gpt-oss starts at a 91-token template floor** (harmony format) — real-world
   prompts dwarf this, but it's why its smallest rung is 128.
 
+### Why "smaller total" ≠ faster: the per-token byte bill
+
+Decode speed on this bandwidth-bound chip follows the bytes streamed per token —
+**active params × quant size**, not total params:
+
+| model | bytes/token | roofline | measured decode |
+|---|---:|---:|---:|
+| qwen3.5:9b — dense, all 9.7B read | 7.6 GB | ~16 tok/s | 17–27 ✓ |
+| qwen3-coder:30b — MoE, 3.3B active read | ~2.0 GB | ~60 tok/s | 31–40 ✓ |
+
+Every weight stays resident either way (total params set the *memory* bill), but
+each generated token only *reads* the routed experts — so the 30B MoE does ~3.7×
+less memory traffic per token than the 9B dense model, and prefill gets the same
+discount (each prompt token also flows through the active experts only). Among
+*dense* models the ordering does track file size, with two modifiers: quantization
+(qwen3.5:9b's larger embedding share costs it 7.6 GB/token — the same as gemma4's
+7.7 despite fewer params) and speculative decoding (gemma4's embedded MTP draft
+lifts it ~1.5× past its roofline). MoE rooflines are loose (shared experts and
+routing granularity add traffic) but the measured ordering holds.
+
 Raw data: `results/*_ladder.json` (per-run, one file per model);
 `python3 make_plots.py` renders every model as a series.
 
